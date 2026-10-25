@@ -5,11 +5,15 @@ author:
     affiliation: Plaksha University
 ---
 
+### Compute
+
 The A10 has 72 SMs ^[Can be obtained using `props = torch.cuda.get_device_properties(0); print(props.multi_processor_count)`]. It has a boost clock frequency of 1.695 GHz ^[Using `nvidia-smi -i 0 --query-gpu=clocks.max.sm`]. The A10 is based on the GA102 [architecture](https://www.nvidia.com/content/PDF/nvidia-ampere-ga-102-gpu-architecture-whitepaper-v2.1.pdf). The following figure shows its SM design:
 
 ::: {.intro-figure}
 ![**Figure**: A10 SM architecture. Source: GA102 whitepaper.](a10_sm_architecture.JPG){width=60%}
 :::
+
+#### Deriving Peak Compute Throughput
 
 We observe that the SM has four sub-cores, with each containing 32 FP32 FMA ALUs (also called lanes in the context of SIMD hardware) ^[Note that 16 lanes in each sub-core can be used for either INT32 or FP32 operations]. So per SM, we have $32 \times 4 = 128$ FP32 arithmetic lanes. Each of these FMA ALUs can complete one FMA operation, counted as 2 FLOPs, on every clock cycle. ^[Note that we are not assuming that the latency of one FMA operation is one clock cycle. The ALUs are pipelined with enough independent FMA operations in flight for them to have throughput of 1 FMA per clock cycle.] We can now derive the advertised FP32 CUDA core throughput:
 
@@ -23,6 +27,8 @@ In the above analysis, we assumed the compute clock to be operating at the maxim
 
 The above expression gives us the compute ceiling at this clock frequency for determining how efficiently our kernel is using compute. A kernel may fall short of this *theoretical* ceiling because of limited parallelism, tile or wave quantization effects, and other bottlenecks. Let's run a small benchmark to measure achieved throughput. 
 
+#### Micro-benchmarking Compute Throughput
+
 After a 10 second warmup, we repeatedly multiply two $8192 \times 8192$ matrices for 100 seconds using cuBLAS, with FP16 inputs and output and FP32 accumulation. We know that multiplying 2 matrices of size $N \times N$ requires $2N^3$ FLOPs. We time each matrix multiplication using CUDA events (say, $t$ seconds) and calculate its achieved throughput $2N^3/t$. Here is the plot of our achieved throughput over this duration:
 
 ::: {.intro-figure}
@@ -31,4 +37,30 @@ After a 10 second warmup, we repeatedly multiply two $8192 \times 8192$ matrices
 
 The observed clock frequency was 885 MHz ^[A background process sampled the SM clock using `nvidia-smi` approximately once per second. We tried locking the clock at boost frequency 1.695 GHz; however, that did not force the GPU to run at that frequency. We have not investigated the reason why the GPU did not run at boost frequency.]. At this frequency, the theoretical FP16 Tensor Core throughput is $125 \times 0.885/1.695 = 65.27 \text{ TFLOP/s}$; this is what the dotted line in the figure represents. The cuBLAS routine achieves 96.44% of this theoretical peak. ^[We will discuss some of the kernel optimizations that enable this performance in a later chapter.] All 100 clock samples reported 885 MHz and, as the plot shows, the achieved throughput is sustained throughout.
 
+### Memory
 
+#### Bandwidth
+
+The A10 GPU has an advertised peak DRAM bandwidth of 600 GB/s. First, let's derive this number. The memory interface connecting the off-chip DRAM to the chip has 384 data pins (from the GA102 whitepaper). Each pin can transfer one bit during the rising edge and another bit at the falling edge of clock. There is a separate clock for memory with a peak frequency of 6.251 GHz. Aggregating over all 384 pins, the peak transfer rate is then
+
+\begin{equation}
+6.251 \times 10^9 \times 2 \times \frac{384}{8} \text{ bytes/s} = 600.1 \text{ GB/s}
+\end{equation}
+
+That's very close to the advertised peak. Let's now run a micro-benchmark to see how much of this advertised peak B/W we can achieve in practice. One way to do this is to run a kernel that copies one large array to another array in DRAM in an efficient coalesced manner; it doesn't do any compute. We use [BabelStream](https://github.com/UoB-HPC/BabelStream) for this ^[We changed BabelStream's configuration of 1024-thread block size to 256-thread block size for improved occupancy. That improved the achieved bandwidth from 430 GB/s to 499.08 GB/s.] and achieve the following plot:
+
+::: {.intro-figure}
+![**Figure:** Achieved bandwidth from running BabelStream on the A10. The measured memory clock frequency was 6.251 GHz. The dotted line is the advertised peak bandwidth.](a10_achieved_bandwidth.png){width=85%}
+:::
+
+Hence, we are able to achieve 83.18% of peak advertised bandwidth using our copy kernel.
+
+#### Latency
+ 
+We could not find memory access latency figures published by Nvidia. Following [Mei et al., 2016](https://arxiv.org/pdf/1509.02308), we use a pointer-chasing based micro-benchmark approach to measure the access latencies for different parts of the memory hierarchy in the A10 GPU ([code](memory_latency.cu)). In this approach, each load returns the location of the next value to load. Because the next address is unknown until the current load completes, these dependent loads cannot overlap. With independent loads, several requests could be in flight simultaneously, so total time divided by the number of loads would underestimate the latency of an individual access. 
+
+We use small working sets with L1 caching enabled to target L1 hits. For L2, we bypass L1 while keeping the working set small enough to fit in L2. For DRAM, we bypass L1 and use working sets much larger than L2. Shared memory is measured using a separate access chain stored explicity in shared memory. The plot of latency estimates is as follows: ^[We simplify the approach of Mei et al., 2016 in a few respects. Our measurements include loop and address-generation overheads. In our code, DRAM accesses may include some L2 hits. As a result, the values in the plot are estimates rather than isolated hardware access latencies.]
+
+::: {.intro-figure}
+![**Figure:** Estimated access latencies for the A10 memory system using a pointer-chasing-based microbenchmark. The measured memory clock frequency was 6.251 GHz.](memory_latency.png){width=85%}
+:::
