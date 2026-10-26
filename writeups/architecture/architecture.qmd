@@ -92,3 +92,24 @@ $Y = \alpha \cdot X + Y$
 where $\alpha$ is a scalar and $X$ and $Y$ are vectors. Each thread computing $Y[i]$ issues two 8-byte loads for $X[i]$ and $Y[i]$ (an example of ILP; we ignore writes to $Y[i]$). To keep 306 kB of load requests in flight, we need about 19,000 threads making such requests in parallel. With more ILP, this number would decrease.
 
 The A10 GPU supports up to 110,592 simultaneously resident threads, which is about 5.8 times the number needed to hide DRAM access latency for DAXPY. That extra headroom also allows the scheduler to issue arithmetic instructions from ready warps while some warps are waiting for their loads to complete, thereby overlapping compute with memory accesses. ^[We recommend Stephen Jones's talk 'How GPU Computing Works?' at GTC 2021 for a useful discussion of this.]
+
+### Returning to our Puzzle
+
+Recall from the writeup on roofline analysis, that the memory-transfer term dominated our roofline estimate of token generation latency as at least 29.81 ms. That bound assumed transfers could sustain the advertised DRAM bandwidth of 600 GB/s. Our micro-benchmark based on running copy kernel achieved $\approx$ 83% of the advertised peak bandwidth; we use this as a proxy for decode bandwidth ^[Qualifications are needed: the access patterns of BabelStream kernel and our LLM decode are not same. Transferring the achieved bandwidth to decode is not fully justified. Yet, we use it for our estimates.]. We can now refine our roofline analysis. The executed Tensor Core FLOPs give us a bound of 
+
+$T_{compute} = 4.04 \text{ ms}$ (same as before) ^[We haven't adjusted for clock frequency here. Even if we adjusted for clock running at base frequency, $T_{compute}$ would be smaller than $T_{memory}$]
+
+With 17.89 GB of profiled DRAM traffic, we have
+
+$T_{memory} = 17.89e9 / (0.83 * 600e9) = 35.92 \text{ ms}$ 
+
+Hence,
+
+\begin{equation}
+T_{roofline} = max(T_{compute}, T_{memory}) \approx 36 \text{ ms}
+\end{equation}
+
+This gives an estimated latency of about 36 ms, closer to the measured 45 ms.
+
+
+
