@@ -5,9 +5,13 @@ author:
     affiliation: Plaksha University
 ---
 
+[**Bank conflict**]{#bank-conflict}: GPU shared memory is organized as banks that can be accessed in parallel. A bank conflict occurs when threads in a warp access different words in the same bank during on shared memory request. These accesses get serialized and reduce effective bandwidth.
+
 [**BF16 (Brain floating point)**]{#bf16}: A 16-bit floating-point format that offers approximately the same numerical range as FP32 but lower precision, while using half the storage. Widely used in model training and inference.
 
 ![](slides/bf16.png){width=60%}
+
+[**Boost clock**]{#boost-clock}: Some clocks in the hardware can have their frequency increased by the processor. This often results in better performance, however it may be difficult to sustain it due to power and temperature constraints. 
 
 [**Compute capability**]{#compute-capability}: A version number, such as 8.6, that identifies the hardware features supported by an NVIDIA GPU. CUDA compiler targets use that number in names such as `compute_86` (virtual architecture) and `sm_86` (real architecture).
 
@@ -37,6 +41,8 @@ Here, $\odot$ denotes elementwise multiplication; biases are omitted. SwiGLU is 
 
 [**Grouped query attention (GQA)**]{#gqa}: A variant of multi-head attention in which query heads are divided into groups, with each group sharing one key head and one value head. This reduces KV cache size, and memory traffic and can speed up token generation.
 
+[**Instruction-level Parallelism (ILP)**]{#ilp}: The mechanism by which independent instructions within a single thread are overlapped. This helps with latency hiding and better hardware utilization.
+
 [**Layer normalization (LayerNorm)**]{#layernorm}: An operation that normalizes an input vector using the mean $\mu$ and variance $\sigma^2$ of its own elements, then applies learned scaling $\gamma_i$ and shifting $\beta_i$ factors as:  
 
 $y_i = \gamma_i \frac{x_i - \mu}{\sqrt{\sigma^2 + \epsilon}} + \beta_i$ 
@@ -45,13 +51,25 @@ where $i$ indexes element in the vector. $\epsilon$ is a small positive constant
 
 [**Latency**]{#latency}: The elapsed time between initiating a request or operation and its completion. 
 
+[**Little's Law**]{#little-law}: A theorem from queuing theory stating that under steady-state, the average number of requests in a system, $L$, equals the average effective arrival rate, $\lambda$, multiplied by the average time each request spends in the system $W$: 
+
+$ L = \lambda \times W$
+
+In the context of data transfer, $\lambda$ represents transfer bandwidth, $W$ represents access latency, and $L$ represents the average outstanding data to keep the bandwidth saturated in steady-state.
+
 [**Matrix multiply-accumulate (MMA)**]{#mma}: An operation that multiplies two matrices $A$ and $B$, and adds an accumulator matrix $C$ as $C = A * B + C$. NVIDIA GPUs provide Tensor Core instructions for this operation on small matrix tiles.
 
-[**Mixture-of-experts model (MoE)**]{#moe}: A Transformer-based architecture where the FFN sublayer at every layer comprises multiple small MLPs called experts. Each token is assigned to a subset of experts by a learned router and the expert outputs combined using learned routing weights. 
+[**Memory bandwidth**]{#memory-bandwidth}: The aggregate rate at which data can be transferred between a specified memory level and the compute units (or the other way); typically measured in GB/s.
+
+[**Memory coalescing**]{#memory-coalescing}: The mechanism by which global memory accesses from the threads in a warp are merged into as few memory transactions as possible. On modern GPUs, the unit of such transactions is aligned 32-byte segment. 
 
 [**Memory-transaction granularity**]{#memory-transaction-granularity}: The smallest aligned region of memory transferred by a particular level of the GPU memory system when servicing memory accesses.
 
+[**Mixture-of-experts model (MoE)**]{#moe}: A Transformer-based architecture where the FFN sublayer at every layer comprises multiple small MLPs called experts. Each token is assigned to a subset of experts by a learned router and the expert outputs combined using learned routing weights. 
+
 [**Nsight Compute**]{#nsight-compute}: NVIDIA's profiler for individual GPU kernels. It collects detailed performance metrics to help identify performance bottlenecks. 
+
+[**Occupancy**]{#occupancy}: The ratio of resident warps on an SM to the maximum number supported by that SM. Depending on the registers and shared memory required by each thread block, this ratio may be less than 1.
 
 [**Pipelining**]{#pipelining}: Dividing a process into stages so that different operations can occupy different stages simultaneously. In an instruction pipeline, for example, one instruction may be decoded while another executes. This increases throughput, though latency of an individual instruction remains the same. 
 
@@ -75,8 +93,16 @@ where $i$ indexes element in the vector. $\epsilon$ is a small positive constant
 
 ![](slides/tf32.png)
 
+[**Thread Block**]{#thread-block}: A group of threads that executes on one SM and can cooperate through shared memory and block-level synchronization. Also referred to as cooperative thread array (CTA). The set of all thread blocks forms the grid. Thread blocks can be scheduled for execution in any order. 
+
+[**Thread-level Parallelism**]{#thread-parallel}: The mechanism by which instructions from multiple threads are overlapped. This helps with latency hiding and improving hardware utilization.
+
 [**Throughput**]{#throughput}: The amount of work completed per unit of time. Compute throughput is commonly measured in floating-point operations per second (FLOPs/sec).
 
 [**Tile**]{#tile}: A rectangular portion of a matrix treated as a unit of computation or data movement. Tiled matrix multiplication divides the computation into smaller pieces to enable parallel execution and improve data reuse. 
 
+[**Tile quantization**]{#tile-quant}: Matrix dimensions may not always be exact multiples of tile dimensions. In such a case, the boundary tiles contain idle threads but may still incur much of the cost of processing a full tile.
+
 [**Warps**]{#warp}: A group of 32 threads from the same thread block, used as the basic unit of scheduling within a GPU. An issued instruction operates on the participating threads of the warp, each using its own data. 
+
+[**Wave quantization**]{#wave-quant}: The thread blocks being processed concurrently on the SMs at any point form a wave. When the total number of thread blocks is not an exact multiple of the number of SMs, the last wave may only be able to keep a fraction of SMs occupied, yet may take nearly as long as a full wave. 

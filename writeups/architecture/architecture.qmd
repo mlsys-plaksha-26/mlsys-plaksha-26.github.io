@@ -5,62 +5,90 @@ author:
     affiliation: Plaksha University
 ---
 
-### Compute
+Topics 1 (GPU Characteristics) and 2 (GPU Memory) of [this roadmap](https://cvw.cac.cornell.edu/gpu-architecture) from Cornell provide details on the concepts briefly discussed in the student notes. In this writeup, we derive the peak compute throughput and memory bandwidth listed in the the A10 GPU datasheet. We then measure how much of the advertised specifications we achieve in practice.
 
-The A10 has 72 SMs ^[Can be obtained using `props = torch.cuda.get_device_properties(0); print(props.multi_processor_count)`]. It has a boost clock frequency of 1.695 GHz ^[Using `nvidia-smi -i 0 --query-gpu=clocks.max.sm`]. The A10 is based on the GA102 [architecture](https://www.nvidia.com/content/PDF/nvidia-ampere-ga-102-gpu-architecture-whitepaper-v2.1.pdf). The following figure shows its SM design:
+## Compute Throughput
+
+### Deriving Peak Throughput
+
+The A10 has 72 SMs ^[This count can be obtained using `props = torch.cuda.get_device_properties(0); print(props.multi_processor_count)`]. It has a [boost clock](../../glossary.html#boost-clock) frequency of 1.695 GHz ^[Using `nvidia-smi -i 0 --query-gpu=clocks.max.sm`]. The A10 is based on the GA102 [architecture](https://www.nvidia.com/content/PDF/nvidia-ampere-ga-102-gpu-architecture-whitepaper-v2.1.pdf). The following figure shows its SM design:
 
 ::: {.intro-figure}
 ![**Figure**: A10 SM architecture. Source: GA102 whitepaper.](a10_sm_architecture.JPG){width=60%}
 :::
 
-#### Deriving Peak Compute Throughput
-
-We observe that the SM has four sub-cores, with each containing 32 FP32 FMA ALUs (also called lanes in the context of SIMD hardware) ^[Note that 16 lanes in each sub-core can be used for either INT32 or FP32 operations]. So per SM, we have $32 \times 4 = 128$ FP32 arithmetic lanes. Each of these FMA ALUs can complete one FMA operation, counted as 2 FLOPs, on every clock cycle. ^[Note that we are not assuming that the latency of one FMA operation is one clock cycle. The ALUs are pipelined with enough independent FMA operations in flight for them to have throughput of 1 FMA per clock cycle.] We can now derive the advertised FP32 CUDA core throughput:
+We observe that the SM has four sub-cores, with each containing 32 FP32 FMA ALUs (also called lanes in the context of SIMD hardware) ^[Note that 16 lanes in each sub-core can be used for either INT32 or FP32 operations]. So per SM, we have $32 \times 4 = 128$ FP32 arithmetic lanes. Each of these FMA ALUs can complete one FMA operation, counted as 2 FLOPs, on every clock cycle. ^[Note that we are not assuming that the latency of one FMA operation is one clock cycle. The ALUs are pipelined with enough independent FMA operations in flight for each to sustain a throughput of 1 FMA per clock cycle.] We can now derive the advertised FP32 CUDA core throughput:
 
 $72 \text{ (SMs)} \times 128 \text{ (FP32 lanes per SM)} \times 2 \text{ (FLOPs)} \times 1.695 \times 10^9 \approx 31.2 \text{ TFLOP/s}$
 
-In fact, we can extend our analysis to Tensor Cores. The figure above shows that every sub-core has one Tensor Core. The GA102 whitepaper states in Table 6 that each Tensor Core can do 128 FP16 FMAs per clock cycle. ^[Tensor Cores actually perform MMA. Using the CUDA WMMA API, a warp can issue MMA on $16 \times 16$ sub-matrices, accumulating into a $16 \times 16$ matrix. That is $16^3 = 4096$ FMAs for that operation assuming dense matrices.] The advertised dense FP16 Tensor Core throughput is therefore:
+In fact, we can extend our analysis to Tensor Cores. The figure above shows that every sub-core has one Tensor Core. The GA102 whitepaper states in Table 6 that each Tensor Core can do 128 FP16 FMAs per clock cycle. ^[Tensor Cores actually perform MMA. Using the CUDA WMMA API, a warp can issue MMA on $16 \times 16$ sub-matrices, accumulating into a $16 \times 16$ matrix. That is $16^3 = 4096$ FMAs for that operation, assuming dense matrices.] The advertised dense FP16 Tensor Core throughput is therefore:
 
 $72 \times 4 \text{ (Tensor Cores)} \times 128 \text{ (FP16 FMAs per cycle)} \times 2 \times 1.695 \times 10^9 \approx 125 \text{ TFLOP/s}$
 
-In the above analysis, we assumed the compute clock to be operating at the maximum frequency (boost frequency) of 1.695 GHz. However, the clock frequency can often be less than this depending on the GPU's power consumption and temperature. So, if the clock frequency is $f$ GHz, our theoretical peak FP16 Tensor Core throughput becomes $125 \times f / 1.695 \text{ TFLOP/s}$.
+In the above analysis, we assumed that the compute clock was running at the maximum frequency (boost frequency) of 1.695 GHz. However, the clock frequency can be lower than this, depending on the GPU's power consumption and temperature. So, if the clock frequency is $f$ GHz, our theoretical peak FP16 Tensor Core throughput becomes $125 \times f / 1.695 \text{ TFLOP/s}$.
 
-The above expression gives us the compute ceiling at this clock frequency for determining how efficiently our kernel is using compute. A kernel may fall short of this *theoretical* ceiling because of limited parallelism, tile or wave quantization effects, and other bottlenecks. Let's run a small benchmark to measure achieved throughput. 
+The above expression gives us the compute ceiling at this clock frequency, which lets us assess how efficiently our kernel uses the available compute capacity. A kernel may fall short of this *theoretical* ceiling because of limited parallelism, [tile](../../glossary.html#tile-quant) or [wave quantization](../../glossary.html#wave-quant) effects, and other bottlenecks. Let's run a small benchmark to measure the achieved throughput.
 
-#### Micro-benchmarking Compute Throughput
+### Measuring Achieved Throughput
 
-After a 10 second warmup, we repeatedly multiply two $8192 \times 8192$ matrices for 100 seconds using cuBLAS, with FP16 inputs and output and FP32 accumulation. We know that multiplying 2 matrices of size $N \times N$ requires $2N^3$ FLOPs. We time each matrix multiplication using CUDA events (say, $t$ seconds) and calculate its achieved throughput $2N^3/t$. Here is the plot of our achieved throughput over this duration:
+After a 10-second warmup, we repeatedly multiply two $8192 \times 8192$ matrices for 100 seconds using cuBLAS, with FP16 inputs and output and FP32 accumulation. We know that multiplying two matrices of size $N \times N$ requires $2N^3$ FLOPs. We time each matrix multiplication using CUDA events (say, $t$ seconds) and calculate its achieved throughput as $2N^3/t$. The following plot shows the achieved throughput over this period:
 
 ::: {.intro-figure}
 ![**Figure:** Achieved throughput of cuBLAS FP16 matmul for two $8192 \times 8192$ matrices running on A10 Tensor Cores. The measured clock frequency was 885 MHz. The dotted line is the estimated ceiling at this clock frequency.](a10_achieved_matmul_tp.png){width=85%}
 :::
 
-The observed clock frequency was 885 MHz ^[A background process sampled the SM clock using `nvidia-smi` approximately once per second. We tried locking the clock at boost frequency 1.695 GHz; however, that did not force the GPU to run at that frequency. We have not investigated the reason why the GPU did not run at boost frequency.]. At this frequency, the theoretical FP16 Tensor Core throughput is $125 \times 0.885/1.695 = 65.27 \text{ TFLOP/s}$; this is what the dotted line in the figure represents. The cuBLAS routine achieves 96.44% of this theoretical peak. ^[We will discuss some of the kernel optimizations that enable this performance in a later chapter.] All 100 clock samples reported 885 MHz and, as the plot shows, the achieved throughput is sustained throughout.
+The observed clock frequency was 885 MHz ^[A background process sampled the SM clock using `nvidia-smi` approximately once per second. We tried locking the clock at the boost frequency of 1.695 GHz; however, that did not force the GPU to run at that frequency. We have not investigated why the GPU did not run at the boost frequency.]. At this frequency, the theoretical FP16 Tensor Core throughput is $125 \times 0.885/1.695 = 65.27 \text{ TFLOP/s}$; this is what the dotted line in the figure represents. The cuBLAS routine achieves 96.44% of this theoretical peak. ^[We will discuss some of the kernel optimizations that enable this performance in a later chapter.] All 100 clock samples reported 885 MHz and, as the plot shows, the achieved throughput is sustained throughout.
 
-### Memory
+## Memory Bandwidth
 
-#### Bandwidth
+### Deriving Peak Bandwidth
 
-The A10 GPU has an advertised peak DRAM bandwidth of 600 GB/s. First, let's derive this number. The memory interface connecting the off-chip DRAM to the chip has 384 data pins (from the GA102 whitepaper). Each pin can transfer one bit during the rising edge and another bit at the falling edge of clock. There is a separate clock for memory with a peak frequency of 6.251 GHz. Aggregating over all 384 pins, the peak transfer rate is then
+The A10 GPU has an advertised peak DRAM [bandwidth]((../../glossary.html#memory-bandwidth)) of 600 GB/s. First, let's derive this number. The memory interface connecting the off-chip DRAM to the chip has 384 data pins (from the [A10 product brief](https://www.nvidia.com/content/dam/en-zz/Solutions/Data-Center/a10/pdf/A10-Product-Brief.pdf)). Each pin can transfer one bit on the rising edge and another bit on the falling edge of the clock. There is a separate clock for memory with a peak frequency of 6.251 GHz. Aggregating over all 384 pins, the peak transfer rate is then
 
 \begin{equation}
 6.251 \times 10^9 \times 2 \times \frac{384}{8} \text{ bytes/s} = 600.1 \text{ GB/s}
 \end{equation}
 
-That's very close to the advertised peak. Let's now run a micro-benchmark to see how much of this advertised peak B/W we can achieve in practice. One way to do this is to run a kernel that copies one large array to another array in DRAM in an efficient coalesced manner; it doesn't do any compute. We use [BabelStream](https://github.com/UoB-HPC/BabelStream) for this ^[We changed BabelStream's configuration of 1024-thread block size to 256-thread block size for improved occupancy. That improved the achieved bandwidth from 430 GB/s to 499.08 GB/s.] and achieve the following plot:
+That's very close to the advertised peak. 
+
+### Measuring Achieved Bandwidth
+
+Let's now run a microbenchmark to see how much of this advertised peak bandwidth we can achieve in practice. One way to do this is to run a kernel that copies one large array to another array in DRAM in an efficient [coalesced](../../glossary.html#memory-coalescing) manner; no floating-point arithmetic is performed. We use [BabelStream](https://github.com/UoB-HPC/BabelStream) for this ^[We reduced BabelStream's [thread block](../../glossary.html#thread-block) size from 1024 to 256 threads for improved [occupancy](../../glossary.html#occupancy). That improved the achieved bandwidth from 430 GB/s to 499.08 GB/s.] and obtain the results shown below:
 
 ::: {.intro-figure}
 ![**Figure:** Achieved bandwidth from running BabelStream on the A10. The measured memory clock frequency was 6.251 GHz. The dotted line is the advertised peak bandwidth.](a10_achieved_bandwidth.png){width=85%}
 :::
 
-Hence, we are able to achieve 83.18% of peak advertised bandwidth using our copy kernel.
+Hence, we are able to achieve 83.18% of the advertised peak bandwidth using our copy kernel.
 
-#### Latency
- 
-We could not find memory access latency figures published by Nvidia. Following [Mei et al., 2016](https://arxiv.org/pdf/1509.02308), we use a pointer-chasing based micro-benchmark approach to measure the access latencies for different parts of the memory hierarchy in the A10 GPU ([code](memory_latency.cu)). In this approach, each load returns the location of the next value to load. Because the next address is unknown until the current load completes, these dependent loads cannot overlap. With independent loads, several requests could be in flight simultaneously, so total time divided by the number of loads would underestimate the latency of an individual access. 
+## Memory Latency
 
-We use small working sets with L1 caching enabled to target L1 hits. For L2, we bypass L1 while keeping the working set small enough to fit in L2. For DRAM, we bypass L1 and use working sets much larger than L2. Shared memory is measured using a separate access chain stored explicity in shared memory. The plot of latency estimates is as follows: ^[We simplify the approach of Mei et al., 2016 in a few respects. Our measurements include loop and address-generation overheads. In our code, DRAM accesses may include some L2 hits. As a result, the values in the plot are estimates rather than isolated hardware access latencies.]
+### Measuring Access Latency
+
+We could not find memory access latency figures published by NVIDIA. Following [Mei et al., 2016](https://arxiv.org/pdf/1509.02308), we use a microbenchmark based on pointer chasing to measure the access latencies for different parts of the memory hierarchy in the A10 GPU ([code](memory_latency.cu)). In this approach, each load returns the location of the next value to load. Because the next address is unknown until the current load completes, these dependent loads cannot overlap. With independent loads, several requests could be in flight simultaneously, so total time divided by the number of loads would underestimate the latency of an individual access. Also, every kernel runs as a single block with a single thread. This prevents the hardware from combining requests from multiple threads, making it easier to measure individual access latency. Shared memory accesses also have no [bank conflicts](../../glossary.html#bank-conflict).
+
+We use small working sets with L1 caching enabled to target L1 hits. For L2, we bypass L1 while keeping the working set small enough to fit in L2. For DRAM, we bypass L1 and use working sets much larger than L2. Shared memory is measured using a separate access chain stored explicitly in shared memory. ^[We simplify the approach of Mei et al., 2016 in a few respects. Our measurements include loop and address-generation overheads. In our code, DRAM accesses may include some L2 hits. As a result, the values in the plot are estimates rather than isolated hardware access latencies.]
+
+We also use the same pointer-chasing method on the host CPU, an Intel Xeon Gold 6338 ([code](cpu_memory_latency.cpp)). The following plot shows the estimated latencies:
 
 ::: {.intro-figure}
-![**Figure:** Estimated access latencies for the A10 memory system using a pointer-chasing-based microbenchmark. The measured memory clock frequency was 6.251 GHz.](memory_latency.png){width=85%}
+![**Figure:** Estimated access latencies for the A10 and Intel Xeon 6338 memory systems using a pointer-chasing-based microbenchmark.](memory_latency.png){width=85%}
 :::
+
+In these benchmarks, dependent accesses take longer on the GPU at each memory level. GPUs are not optimized to minimize execution latency (of which memory access latency is an important component) in the way CPUs are.
+
+### Hiding Latency through Parallelism
+
+However, the high degree of concurrency supported by the GPU design makes it possible to use the available DRAM bandwidth even with longer access latency. The two are connected by [Little's law](../../glossary.html#little-law): the average amount of data in flight equals the transfer rate times the average request latency. As an example, the amount of outstanding load data needed by the A10 GPU to saturate its DRAM bandwidth is
+
+\begin{equation}
+600 \text{ GB/s} \times 510 \text{ ns} = 306 \text{ kB}
+\end{equation}
+
+Through a combination of [thread-level](../../glossary.html#thread-parallel) and [instruction-level parallelism (ILP)](../../glossary.html#ilp), it can be feasible to have these memory requests in flight. Consider the DAXPY operation:
+
+$Y = \alpha \cdot X + Y$
+
+where $\alpha$ is a scalar and $X$ and $Y$ are vectors. Each thread computing $Y[i]$ issues two 8-byte loads for $X[i]$ and $Y[i]$ (an example of ILP; we ignore writes to $Y[i]$). To keep 306 kB of load requests in flight, we need about 19,000 threads making such requests in parallel. With more ILP, this number would decrease.
+
+The A10 GPU supports up to 110,592 simultaneously resident threads, which is about 5.8 times the number needed to hide DRAM access latency for DAXPY. That extra headroom also allows the scheduler to issue arithmetic instructions from ready warps while some warps are waiting for their loads to complete, thereby overlapping compute with memory accesses. ^[We recommend Stephen Jones's talk 'How GPU Computing Works?' at GTC 2021 for a useful discussion of this.]
