@@ -1,0 +1,293 @@
+---
+title: "GPU Kernel Optimization"
+author:
+    name: Sher Partap Singh (student), Mannan Sharma (student), Pankaj Pansari
+---
+
+## 1. Performance Bottlenecks 
+
+The kernel we write makes resource demands and the GPU on which it runs has resource limits. The resource that limits the performance of our kernel is referred to as performance *bottleneck*. By means of kernel optimization, we make better use of resources that are not bottleneck to alleviate pressure on the constraining resource.
+
+It's important that we know beforehand which resource is bottleneck. If latency hiding is limited because of too few resident warps, using shared memory tiling (improves memory bandwidth utilization) is unlikely to address it; in fact, it may further reduce occupancy. We identify bottlenecks by profiling our kernel. Since different GPU architectures have different resource limits, performance bottlenecks are specific to a given kernel running on a specific architecture.
+
+The roofline model gives us a first estimate about whether our computation is compute or memory bound. The location of our kernel on that plot indicates the headroom for improvement available with respect to the theoretical ceiling. Profiling tells us the specific cause of that performance gap.
+
+The optimization techniques in this note address memory-related bottlenecks. A profiler may indicate the following for our memory-bound kernel:
+
+**Issue 1:** We are not using the available (global/shared) memory bandwidth effectively. This can be because our access patterns are inefficient or because there are not enough concurrent requests in flight to saturate the memory pipeline.
+
+**Issue 2:** We are transferring more bytes than we ideally should - either because we are fetching unused bytes or we are repeatedly fetching reusable values. 
+
+We can address these issues by asking:
+
+1. Can we make memory transactions efficient by aligning with the architecture of global and shared memory? (Addressed by coalescing, avoiding bank conflicts)
+
+2. Can we reuse each piece of data transferred, thereby reducing memory traffic? (via shared memory tiling)
+
+3. Can we ensure adequate parallelism so that enough memory requests are in flight to hide long memory-access latency? (by using enough resident warps and independent operations within each thread)
+
+## 2. Revisiting GPU Memory Architecture 
+
+A GPU has different types of memories that together form a hierarchy. Global memory and L2 cache are shared by all SMs. L1 cache, shared memory, and registers are separately allocated per SM. The same hardware is reconfigured to act as both L1 cache and shared memory.  Global memory is off-chip; rest are on-chip. 
+
+Let's take an A10 GPU as our reference, like in the GPU architecture notes. ^[Bandwidth numbers from GA102 whitepaper. Latency values come from benchmark estimates in our GPU Architecture notes. We converted latency values from nanoseconds unit to clock cycles using 1695 MHz as the clock frequency.]
+
+| Memory           | Type | Capacity                                               | Bandwidth | Latency |
+|------------------|------|--------------------------------------------------------|-----------|---------|
+| Registers        | SRAM | 256 KB per SM                                          | N/A       | Integrated into instruction execution        |
+| Shared memory/L1 | SRAM | 128 KB per SM; max 100 KB for SMEM | 217 GB/s per SM | ~ 70 cycles        |
+| L2 cache         | SRAM | 6 MB across the GPU                                    | N/A       |   ~ 500 cycles      |
+| Global memory    | DRAM | 24 GB across the GPU                                   | 600 GB/s  |   ~ 850 cycles      |
+
+#### Observations
+
+1. Global memory is based on a separate technology (DRAM) than the rest (SRAM). Efficient access patterns are different for DRAM and SRAM due to their different architectures. 
+2. The bulk of read requests from a kernel will be served by DRAM given how much smaller the caches are, unless there is substantial locality.
+3. DRAM access latency is huge (of the order of 800 clock cycles). This is the single most important consideration when optimizing performance.
+
+#### Optimization Objectives 
+
+1. We want to achieve bandwidth close to the peak for global memory and shared memory (L1 and L2 caches are automatically managed).
+
+    We can achieve this objective by ensuring our access patterns are efficient by respecting the DRAM/SRAM architectures. For global memory, having lots of concurrent memory requests in flight will also help.
+
+2. We want to make as few global memory accesses as necessary. 
+
+    We do this by avoiding loading unused data from global memory. When there is possibility to rearrange computation in a way to enable data reuse, we retain reusable values in registers or stage tiles in shared memory. 
+
+## 3. Memory coalescing
+
+Memory access lags behind compute. Every trip from the SMs, through L2, out to device RAM is very expensive. So the question is: how do we make each trip count?
+
+### Matrices are stored in row-major order
+
+A matrix is stored as one long line of bytes, row after row. Walking along a row is fast; walking down a column is slow. Why? Neighbours in a row sit next to each other in memory, so one fetch brings in several of them. Neighbours in a column sit a whole row apart.
+
+![**Figure**: A 4 × 4 matrix laid out in memory. Rows stay together; a column is spread out.](figures/kernel-optimization/03-3-memory-coalescing.svg)
+
+### Memory hands out data in sectors
+
+Device RAM never returns a single float. It returns a whole **32-byte sector**, which is **8 floats** (a float is 4 bytes). Fetching 4 bytes costs about the same as fetching 32, so **try to use all 8 floats**.
+
+Four sectors make up one **128-byte** cache line, which is exactly 32 floats: one per thread in a warp.
+
+### Example: `out[i] = 2 * in[i]`
+
+Thread `i` reads the float at address `in + 4*i`. Thread 0 reads bytes 0–3, thread 1 reads bytes 4–7, thread 2 reads bytes 8–11, and so on. These all fall in the same sector, so **one sector can serve several threads**.
+
+### Example: copy 1024 floats from `a` to `b` with one warp
+
+A warp is 32 threads. With 1024 elements and 32 threads, the warp needs 1024 / 32 = 32 iterations. How we split the work decides the speed:
+
+-   **Good:** in each iteration, the 32 threads read 32 neighbouring floats. That is 32 × 4 B = 128 B, which is just **4 sectors**, all fully used.
+-   **Bad:** each thread takes its own chunk of 32 elements (thread 0 gets 0–31, thread 1 gets 32–63, and so on). Now in each iteration the 32 addresses sit far apart, they **don't share sectors**, and we load 32 sectors while using 4 bytes of each.
+
+![**Figure**: Same warp, same amount of data. Coalesced access needs 4 sectors; scattered access needs 32.](figures/kernel-optimization/04-3-memory-coalescing.svg)
+
+### Who does the merging?
+
+All 32 threads of a warp reach a load step together, so the warp issues **one load instruction carrying 32 addresses**. Inside the SM (split into four sub-cores) sits the *coalescer*, a piece of special hardware that combines these addresses. It works out the **smallest number of 32-byte sectors** it has to load.
+
+-   **Best case:** 4 sectors.
+-   **Worst case:** addresses far apart → 32 sectors → lots of traffic.
+
+![**Figure**: The coalescer turns one warp's 32 addresses into as few sector loads as possible.](figures/kernel-optimization/05-3-memory-coalescing.svg)
+
+::: callout
+**The rule**
+
+Coalescing **happens at the warp level only**, and it applies to **writes as well as reads**. Within a warp, keep the memory addresses **close to each other** both when loading and when storing.
+:::
+
+Reading neighbouring data is common. But in some cases the memory accesses are naturally far apart. Matrix transpose is the classic example.
+
+## 4. Case study: matrix transpose {#s4}
+
+In some cases there is no way around a transpose: the data has to be flipped. That is why transpose matters, and why it is worth making fast.
+
+Input: a 1024 × 1024 matrix split into 32 × 32 blocks. One block has 32 × 32 threads, which is 32 warps; each row of the block is one warp. The matrix is stored in **row-major order**.
+
+-   **Reads are coalesced naturally.** A warp reads one row, and a row is 32 neighbouring floats.
+-   **Writes are the problem.** That row must become a column of the output. Going down a column jumps by a **stride equal to the number of columns** (1024 floats). Each write lands in its own sector, and only one float of that sector is updated. The writes are **not coalesced**, so writing takes far longer.
+
+![**Figure**: Naive transpose. Each warp reads a row well but has to write it down a column.](figures/kernel-optimization/06-4-case-study-matrix-transpose.svg)
+
+We could flip it: read `A` column by column (that is, read Aᵀ) and write `B` in row-major order. Then the reads are not coalesced and the writes are. That isn't enough either; it just moves the problem from writes to reads.
+
+**Table**: Bandwidth numbers recorded in class.
+
+| Kernel              | Bandwidth  | Note                         |
+|---------------------|------------|------------------------------|
+| Copy                | ≈ 445 GB/s | no compute, just moving data |
+| Naive transpose     | ≈ 108 GB/s | uncoalesced writes           |
+| Optimized transpose | ≈ 510 GB/s | sections 5–7                 |
+| Shared-memory copy  | ≈ 515 GB/s | the target to match          |
+
+There is a big gap between naive and optimized. With the right tricks, transpose gets very close to a plain copy.
+
+## 5. Shared memory as a staging area {#s5}
+
+Shared memory is on-chip SRAM: costly, but very fast to access. It has two uses:
+
+1.  **Data reuse.** When threads in a warp work on the same values, load them once, store them in shared memory, and let the threads cooperate.
+2.  **Reordering memory accesses.** Use shared memory as a **staging area**. Accesses that are not contiguous cause no trouble here, because cache lines and sectors don't work against us on-chip.
+
+### Transpose through a shared tile
+
+Read 32 values of a row (coalesced) and place them as a row of the tile. Once every row is filled, pick one *column* of the tile and write it out as a *row* of the output (coalesced again).
+
+![**Figure**: Both trips to global memory are coalesced. The awkward column access only happens inside fast shared memory.](figures/kernel-optimization/07-5-shared-memory-as-a-staging-area.svg)
+
+::: callout
+**Do we wait for all rows to be filled?**
+
+Yes. A column needs a value from every row, so all threads must finish loading before anyone reads a column. In CUDA this is a `__syncthreads()` barrier between the load and the write.
+:::
+
+Result: **108 → 299.74 GB/s**. Better, but still short of 510.
+
+### How big is shared memory?
+
+A cache line is 128 bytes, and 1 KiB = 2^10^ bytes. So 256 KiB of shared memory holds 256 × 1024 / 128 = **2048 cache lines**.
+
+## 6. Bank conflicts {#s6}
+
+Shared memory is split into **32 banks** (bank 0 to bank 31), each **4 bytes** wide. Neighbouring 4-byte words go to neighbouring banks, and after bank 31 it wraps back to bank 0.
+
+-   If threads in a warp hit **different banks**, the access takes just **one round**.
+-   If two addresses fall in the **same bank**, the accesses are **serialized**: two rounds.
+-   If all 32 requests hit the same bank, we get a **32-way bank conflict**. In general, an *N-way* conflict means N threads are fighting over one bank.
+
+![**Figure**: How words map to banks. Writing a row of the tile touches 32 different banks (no conflict). Reading a column touches one bank 32 times.](figures/kernel-optimization/08-6-bank-conflicts.svg)
+
+In our transpose, writing rows into shared memory is fine: no bank conflict. But reading a column means reading words 0, 32, 64, … These are 32 words apart, so they sit in different rows of the **same bank**. All 32 threads contend for the same bank: a 32-way conflict.
+
+## 7. The fix: pad the tile {#s7}
+
+Make the tile **33 wide** instead of 32 (the notes write it as 33 × 33). The spare column is never used. Its only job is to shift each row by one bank, so the cells of a column now land in different banks.
+
+![**Figure**: Bank of each tile cell. One extra column turns a 32-way conflict into none.](figures/kernel-optimization/09-7-the-fix-pad-the-tile.svg)
+
+Result: **300 → 510 GB/s**.
+
+## 8. Data reuse: tiled matrix multiply {#s8}
+
+Matrix multiply `C = A × B` reads the same data many times. Every output in one row of C needs the same row of A. If each thread fetches that row from DRAM on its own, we reload the same row of A over and over. That is bad.
+
+The fix is a **tiled matmul**. Split C into tiles and give each tile to one thread block. A tile of C needs a strip of rows from A and a strip of columns from B. The block loads these strips piece by piece into shared memory, and every thread in the block reuses each piece.
+
+![**Figure**: Tiled matmul. Each piece of A and B comes from DRAM once per block, not once per thread.](figures/kernel-optimization/10-8-data-reuse-tiled-matrix-multiply.svg)
+
+Shared memory is on-chip SRAM, so the sector rules from section 3 don't apply there. Threads can read it in a far more random order, as long as they avoid bank conflicts (section 6).
+
+## 9. Hiding DRAM latency {#s9}
+
+An SM sends memory requests over time. If each request waits for the one before it, the memory system sits idle most of the time. We want **many requests in flight together**, so that the bandwidth is saturated. For that, the requests must be **independent**: no request may need the result of another.
+
+### Loop unrolling
+
+Take a simple loop:
+
+    for (i = 0; i < N; i++) {
+        c[i] = a[i] + b[i];
+    }
+
+The compiler, or we by hand, can unroll it so that each pass handles four elements:
+
+    for (i = 0; i < N; i += 4) {      // assume N is a multiple of 4
+        c[i]   = a[i]   + b[i];
+        c[i+1] = a[i+1] + b[i+1];
+        c[i+2] = a[i+2] + b[i+2];
+        c[i+3] = a[i+3] + b[i+3];
+    }
+
+Now each pass asks for the data of all four elements up front. The four loads don't depend on each other, so the hardware can send these neighbouring requests together instead of waiting on each one.
+
+![**Figure**: Same four loads. Sent one after another, we wait four times; sent together, we wait about once.](figures/kernel-optimization/11-9-hiding-dram-latency.svg)
+
+## 10. Occupancy {#s10}
+
+A second way to hide latency is to keep many threads on each SM. While some warps wait for DRAM, others can run.
+
+::: callout
+**Definition**
+
+**Occupancy** = number of threads running on an SM ÷ maximum number of threads an SM supports.
+:::
+
+### What one SM has (A100)
+
+| Resource           | Per SM                   |
+|--------------------|--------------------------|
+| Thread slots       | 2,048 threads (64 warps) |
+| Thread-block slots | 32 blocks                |
+| Registers          | 65,536 (64 K)            |
+| Shared memory      | 192 KB                   |
+
+A single block can hold at most 1,024 threads.
+
+### Example: blocks that are too small
+
+Say each block has 32 threads. The SM has only 32 block slots, so at most 32 × 32 = 1,024 threads run at once. Occupancy = 1,024 / 2,048 = **50%**: half the thread slots sit empty. Blocks of 64 threads would fill all 2,048.
+
+![**Figure**: Block-slot limit. With tiny blocks, we run out of block slots before we run out of thread slots.](figures/kernel-optimization/12-10-occupancy.svg)
+
+### Shared memory per thread
+
+To run all 2,048 threads, each thread can use at most 192 KB / 2,048 = 192 × 1024 / 2048 = **96 bytes** of shared memory.
+
+Tiled matmul with 16 × 16 tiles: a block of 16 × 16 threads keeps three 16 × 16 tiles of floats (from A, B and C). That is 16 × 16 × 4 B × 3 / (16 × 16 threads) = **12 bytes per thread**. This is well under 96, so shared memory doesn't limit us.
+
+Rectangular tiles change this. A tile 16 wide but very long needs far more shared memory per thread, and then shared memory can cap occupancy.
+
+### Registers per thread
+
+65,536 / 2,048 = **32 registers per thread** at full occupancy. A kernel that uses many local variables needs more registers, so registers can become the limit.
+
+::: callout
+**What stops us reaching 2,048 threads?**
+
+1.  Thread-block slots
+2.  Shared memory
+3.  Registers
+:::
+
+### Occupancy tuning
+
+We can't tell a kernel's occupancy just by reading the code, because we don't know how many registers it will use. A **profiler** tells us. We then change the kernel (block size, tile size, local variables) and measure again, trying to maximize occupancy. This loop is called **occupancy tuning**. Keep the threads per block a power of 2.
+
+## 11. Quantization: tiles that don't fit {#s11}
+
+Take matmul `A × B = C`, where A is \[M, N\], B is \[N, K\] and C is \[M, K\]. We split C into tiles (for example 16 × 16 or 128 × 128), and each tile is one thread block.
+
+### Tile quantization
+
+Let M = 256 and use 128 × 128 tiles. With K = 256, C splits into 2 × 2 = 4 full tiles. With K = 260 instead of 256, we need a third column of tiles: **2 more tiles**, each holding just 4 useful columns out of 128. We still launch full blocks for them, so most of their work is wasted. This waste is **tile quantization**.
+
+![**Figure**: Output C with 128 × 128 tiles. Four extra columns cost two whole extra blocks.](figures/kernel-optimization/13-11-quantization-tiles-that-don-t-fit.svg)
+
+The fix: choose matrix sizes that the tile size divides evenly, preferably multiples of a large power of 2. Then choose the tile size to match.
+
+### Wave quantization
+
+Each tile is one block, and the GPU can only keep so many blocks active at one time. So blocks run in waves. If the last wave holds only a few blocks, most SMs sit idle while it finishes.
+
+## 12. Summary {#s12}
+
+![**Figure**: Transpose bandwidth after each fix, against the shared-memory copy line.](figures/kernel-optimization/14-12-summary.svg)
+
+::: callout
+**Key ideas**
+
+-   Memory-bound kernels are slow because of *how* they touch memory, not how much maths they do.
+-   Memory hands out 32-byte sectors (8 floats). When a warp's 32 threads read 32 neighbouring floats, 4 sectors serve them all: the best case.
+-   Coalescing happens per warp, for both reads and writes. The coalescer merges a warp's addresses into as few sectors as it can.
+-   When a pattern can't be coalesced (transpose), stage the data in shared memory and do the reshuffle on-chip.
+-   Shared memory has 32 banks of 4 bytes. Threads hitting the same bank wait in line.
+-   Pad the tile by one column (32 → 33) to spread a column across all 32 banks.
+-   Caches are small but fast; DRAM is big but slow. So make as few DRAM accesses as possible, and hide the latency of the rest.
+-   Tiled matmul: load each piece of A and B into shared memory once, and let every thread in the block reuse it.
+-   Unroll loops so each thread has several independent loads in flight.
+-   Occupancy = threads running ÷ max threads per SM. Block slots, shared memory and registers can each cap it. Use a profiler to tune it.
+-   Pick matrix sizes the tile size divides evenly, or the edge tiles waste whole blocks.
+:::

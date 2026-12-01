@@ -1,0 +1,980 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.6.43">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+<meta name="author" content="Sher Partap Singh (student), Mannan Sharma (student), Pankaj Pansari">
+
+<title>GPU Kernel Optimization</title>
+<style>
+code{white-space: pre-wrap;}
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: min(4vw, 1.5em);}
+div.column{flex: auto; overflow-x: auto;}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+</style>
+
+
+<script src="kernel_optimization_files/libs/clipboard/clipboard.min.js"></script>
+<script src="kernel_optimization_files/libs/quarto-html/quarto.js"></script>
+<script src="kernel_optimization_files/libs/quarto-html/popper.min.js"></script>
+<script src="kernel_optimization_files/libs/quarto-html/tippy.umd.min.js"></script>
+<script src="kernel_optimization_files/libs/quarto-html/anchor.min.js"></script>
+<link href="kernel_optimization_files/libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="kernel_optimization_files/libs/quarto-html/quarto-syntax-highlighting-7fd0fe4245b865325b8ce8dccb604d59.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<script src="kernel_optimization_files/libs/bootstrap/bootstrap.min.js"></script>
+<link href="kernel_optimization_files/libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="kernel_optimization_files/libs/bootstrap/bootstrap-6c8863d5bc949aecf8839d18886be96b.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<style>html{ scroll-behavior: smooth; }</style>
+
+
+<link rel="stylesheet" href="../../styles.css">
+</head>
+
+<body>
+
+<div id="quarto-content" class="page-columns page-rows-contents page-layout-article">
+<div id="quarto-margin-sidebar" class="sidebar margin-sidebar">
+  <nav id="TOC" role="doc-toc" class="toc-active">
+    <h2 id="toc-title">Table of contents</h2>
+   
+  <ul>
+  <li><a href="#performance-bottlenecks" id="toc-performance-bottlenecks" class="nav-link active" data-scroll-target="#performance-bottlenecks">1. Performance Bottlenecks</a></li>
+  <li><a href="#revisiting-gpu-memory-architecture" id="toc-revisiting-gpu-memory-architecture" class="nav-link" data-scroll-target="#revisiting-gpu-memory-architecture">2. Revisiting GPU Memory Architecture</a></li>
+  <li><a href="#memory-coalescing" id="toc-memory-coalescing" class="nav-link" data-scroll-target="#memory-coalescing">3. Memory coalescing</a>
+  <ul class="collapse">
+  <li><a href="#matrices-are-stored-in-row-major-order" id="toc-matrices-are-stored-in-row-major-order" class="nav-link" data-scroll-target="#matrices-are-stored-in-row-major-order">Matrices are stored in row-major order</a></li>
+  <li><a href="#memory-hands-out-data-in-sectors" id="toc-memory-hands-out-data-in-sectors" class="nav-link" data-scroll-target="#memory-hands-out-data-in-sectors">Memory hands out data in sectors</a></li>
+  <li><a href="#example-outi-2-ini" id="toc-example-outi-2-ini" class="nav-link" data-scroll-target="#example-outi-2-ini">Example: <code>out[i] = 2 * in[i]</code></a></li>
+  <li><a href="#example-copy-1024-floats-from-a-to-b-with-one-warp" id="toc-example-copy-1024-floats-from-a-to-b-with-one-warp" class="nav-link" data-scroll-target="#example-copy-1024-floats-from-a-to-b-with-one-warp">Example: copy 1024 floats from <code>a</code> to <code>b</code> with one warp</a></li>
+  <li><a href="#who-does-the-merging" id="toc-who-does-the-merging" class="nav-link" data-scroll-target="#who-does-the-merging">Who does the merging?</a></li>
+  </ul></li>
+  <li><a href="#s4" id="toc-s4" class="nav-link" data-scroll-target="#s4">4. Case study: matrix transpose</a></li>
+  <li><a href="#s5" id="toc-s5" class="nav-link" data-scroll-target="#s5">5. Shared memory as a staging area</a>
+  <ul class="collapse">
+  <li><a href="#transpose-through-a-shared-tile" id="toc-transpose-through-a-shared-tile" class="nav-link" data-scroll-target="#transpose-through-a-shared-tile">Transpose through a shared tile</a></li>
+  <li><a href="#how-big-is-shared-memory" id="toc-how-big-is-shared-memory" class="nav-link" data-scroll-target="#how-big-is-shared-memory">How big is shared memory?</a></li>
+  </ul></li>
+  <li><a href="#s6" id="toc-s6" class="nav-link" data-scroll-target="#s6">6. Bank conflicts</a></li>
+  <li><a href="#s7" id="toc-s7" class="nav-link" data-scroll-target="#s7">7. The fix: pad the tile</a></li>
+  <li><a href="#s8" id="toc-s8" class="nav-link" data-scroll-target="#s8">8. Data reuse: tiled matrix multiply</a></li>
+  <li><a href="#s9" id="toc-s9" class="nav-link" data-scroll-target="#s9">9. Hiding DRAM latency</a>
+  <ul class="collapse">
+  <li><a href="#loop-unrolling" id="toc-loop-unrolling" class="nav-link" data-scroll-target="#loop-unrolling">Loop unrolling</a></li>
+  </ul></li>
+  <li><a href="#s10" id="toc-s10" class="nav-link" data-scroll-target="#s10">10. Occupancy</a>
+  <ul class="collapse">
+  <li><a href="#what-one-sm-has-a100" id="toc-what-one-sm-has-a100" class="nav-link" data-scroll-target="#what-one-sm-has-a100">What one SM has (A100)</a></li>
+  <li><a href="#example-blocks-that-are-too-small" id="toc-example-blocks-that-are-too-small" class="nav-link" data-scroll-target="#example-blocks-that-are-too-small">Example: blocks that are too small</a></li>
+  <li><a href="#shared-memory-per-thread" id="toc-shared-memory-per-thread" class="nav-link" data-scroll-target="#shared-memory-per-thread">Shared memory per thread</a></li>
+  <li><a href="#registers-per-thread" id="toc-registers-per-thread" class="nav-link" data-scroll-target="#registers-per-thread">Registers per thread</a></li>
+  <li><a href="#occupancy-tuning" id="toc-occupancy-tuning" class="nav-link" data-scroll-target="#occupancy-tuning">Occupancy tuning</a></li>
+  </ul></li>
+  <li><a href="#s11" id="toc-s11" class="nav-link" data-scroll-target="#s11">11. Quantization: tiles that don’t fit</a>
+  <ul class="collapse">
+  <li><a href="#tile-quantization" id="toc-tile-quantization" class="nav-link" data-scroll-target="#tile-quantization">Tile quantization</a></li>
+  <li><a href="#wave-quantization" id="toc-wave-quantization" class="nav-link" data-scroll-target="#wave-quantization">Wave quantization</a></li>
+  </ul></li>
+  <li><a href="#s12" id="toc-s12" class="nav-link" data-scroll-target="#s12">12. Summary</a></li>
+  </ul>
+</nav>
+</div>
+<main class="content" id="quarto-document-content">
+
+<header id="title-block-header" class="quarto-title-block default">
+<div class="quarto-title">
+<h1 class="title">GPU Kernel Optimization</h1>
+</div>
+
+
+
+<div class="quarto-title-meta">
+
+    <div>
+    <div class="quarto-title-meta-heading">Author</div>
+    <div class="quarto-title-meta-contents">
+             <p>Sher Partap Singh (student), Mannan Sharma (student), Pankaj Pansari </p>
+          </div>
+  </div>
+    
+  
+    
+  </div>
+  
+
+
+</header>
+
+
+<section id="performance-bottlenecks" class="level2">
+<h2 class="anchored" data-anchor-id="performance-bottlenecks">1. Performance Bottlenecks</h2>
+<p>The kernel we write makes resource demands and the GPU on which it runs has resource limits. The resource that limits the performance of our kernel is referred to as performance <em>bottleneck</em>. By means of kernel optimization, we make better use of resources that are not bottleneck to alleviate pressure on the constraining resource.</p>
+<p>It’s important that we know beforehand which resource is bottleneck. If latency hiding is limited because of too few resident warps, using shared memory tiling (improves memory bandwidth utilization) is unlikely to address it; in fact, it may further reduce occupancy. We identify bottlenecks by profiling our kernel. Since different GPU architectures have different resource limits, performance bottlenecks are specific to a given kernel running on a specific architecture.</p>
+<p>The roofline model gives us a first estimate about whether our computation is compute or memory bound. The location of our kernel on that plot indicates the headroom for improvement available with respect to the theoretical ceiling. Profiling tells us the specific cause of that performance gap.</p>
+<p>The optimization techniques in this note address memory-related bottlenecks. A profiler may indicate the following for our memory-bound kernel:</p>
+<p><strong>Issue 1:</strong> We are not using the available (global/shared) memory bandwidth effectively. This can be because our access patterns are inefficient or because there are not enough concurrent requests in flight to saturate the memory pipeline.</p>
+<p><strong>Issue 2:</strong> We are transferring more bytes than we ideally should - either because we are fetching unused bytes or we are repeatedly fetching reusable values.</p>
+<p>We can address these issues by asking:</p>
+<ol type="1">
+<li><p>Can we make memory transactions efficient by aligning with the architecture of global and shared memory? (Addressed by coalescing, avoiding bank conflicts)</p></li>
+<li><p>Can we reuse each piece of data transferred, thereby reducing memory traffic? (via shared memory tiling)</p></li>
+<li><p>Can we ensure adequate parallelism so that enough memory requests are in flight to hide long memory-access latency? (by using enough resident warps and independent operations within each thread)</p></li>
+</ol>
+</section>
+<section id="revisiting-gpu-memory-architecture" class="level2">
+<h2 class="anchored" data-anchor-id="revisiting-gpu-memory-architecture">2. Revisiting GPU Memory Architecture</h2>
+<p>A GPU has different types of memories that together form a hierarchy. Global memory and L2 cache are shared by all SMs. L1 cache, shared memory, and registers are separately allocated per SM. The same hardware is reconfigured to act as both L1 cache and shared memory. Global memory is off-chip; rest are on-chip.</p>
+<p>Let’s take an A10 GPU as our reference, like in the GPU architecture notes. <a href="#fn1" class="footnote-ref" id="fnref1" role="doc-noteref"><sup>1</sup></a></p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 18%">
+<col style="width: 6%">
+<col style="width: 56%">
+<col style="width: 11%">
+<col style="width: 9%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Memory</th>
+<th>Type</th>
+<th>Capacity</th>
+<th>Bandwidth</th>
+<th>Latency</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Registers</td>
+<td>SRAM</td>
+<td>256 KB per SM</td>
+<td>N/A</td>
+<td>Integrated into instruction execution</td>
+</tr>
+<tr class="even">
+<td>Shared memory/L1</td>
+<td>SRAM</td>
+<td>128 KB per SM; max 100 KB for SMEM</td>
+<td>217 GB/s per SM</td>
+<td>~ 70 cycles</td>
+</tr>
+<tr class="odd">
+<td>L2 cache</td>
+<td>SRAM</td>
+<td>6 MB across the GPU</td>
+<td>N/A</td>
+<td>~ 500 cycles</td>
+</tr>
+<tr class="even">
+<td>Global memory</td>
+<td>DRAM</td>
+<td>24 GB across the GPU</td>
+<td>600 GB/s</td>
+<td>~ 850 cycles</td>
+</tr>
+</tbody>
+</table>
+<section id="observations" class="level4">
+<h4 class="anchored" data-anchor-id="observations">Observations</h4>
+<ol type="1">
+<li>Global memory is based on a separate technology (DRAM) than the rest (SRAM). Efficient access patterns are different for DRAM and SRAM due to their different architectures.</li>
+<li>The bulk of read requests from a kernel will be served by DRAM given how much smaller the caches are, unless there is substantial locality.</li>
+<li>DRAM access latency is huge (of the order of 800 clock cycles). This is the single most important consideration when optimizing performance.</li>
+</ol>
+</section>
+<section id="optimization-objectives" class="level4">
+<h4 class="anchored" data-anchor-id="optimization-objectives">Optimization Objectives</h4>
+<ol type="1">
+<li><p>We want to achieve bandwidth close to the peak for global memory and shared memory (L1 and L2 caches are automatically managed).</p>
+<p>We can achieve this objective by ensuring our access patterns are efficient by respecting the DRAM/SRAM architectures. For global memory, having lots of concurrent memory requests in flight will also help.</p></li>
+<li><p>We want to make as few global memory accesses as necessary.</p>
+<p>We do this by avoiding loading unused data from global memory. When there is possibility to rearrange computation in a way to enable data reuse, we retain reusable values in registers or stage tiles in shared memory.</p></li>
+</ol>
+</section>
+</section>
+<section id="memory-coalescing" class="level2">
+<h2 class="anchored" data-anchor-id="memory-coalescing">3. Memory coalescing</h2>
+<p>Memory access lags behind compute. Every trip from the SMs, through L2, out to device RAM is very expensive. So the question is: how do we make each trip count?</p>
+<section id="matrices-are-stored-in-row-major-order" class="level3">
+<h3 class="anchored" data-anchor-id="matrices-are-stored-in-row-major-order">Matrices are stored in row-major order</h3>
+<p>A matrix is stored as one long line of bytes, row after row. Walking along a row is fast; walking down a column is slow. Why? Neighbours in a row sit next to each other in memory, so one fetch brings in several of them. Neighbours in a column sit a whole row apart.</p>
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="figures/kernel-optimization/03-3-memory-coalescing.svg" class="img-fluid figure-img"></p>
+<figcaption><strong>Figure</strong>: A 4 × 4 matrix laid out in memory. Rows stay together; a column is spread out.</figcaption>
+</figure>
+</div>
+</section>
+<section id="memory-hands-out-data-in-sectors" class="level3">
+<h3 class="anchored" data-anchor-id="memory-hands-out-data-in-sectors">Memory hands out data in sectors</h3>
+<p>Device RAM never returns a single float. It returns a whole <strong>32-byte sector</strong>, which is <strong>8 floats</strong> (a float is 4 bytes). Fetching 4 bytes costs about the same as fetching 32, so <strong>try to use all 8 floats</strong>.</p>
+<p>Four sectors make up one <strong>128-byte</strong> cache line, which is exactly 32 floats: one per thread in a warp.</p>
+</section>
+<section id="example-outi-2-ini" class="level3">
+<h3 class="anchored" data-anchor-id="example-outi-2-ini">Example: <code>out[i] = 2 * in[i]</code></h3>
+<p>Thread <code>i</code> reads the float at address <code>in + 4*i</code>. Thread 0 reads bytes 0–3, thread 1 reads bytes 4–7, thread 2 reads bytes 8–11, and so on. These all fall in the same sector, so <strong>one sector can serve several threads</strong>.</p>
+</section>
+<section id="example-copy-1024-floats-from-a-to-b-with-one-warp" class="level3">
+<h3 class="anchored" data-anchor-id="example-copy-1024-floats-from-a-to-b-with-one-warp">Example: copy 1024 floats from <code>a</code> to <code>b</code> with one warp</h3>
+<p>A warp is 32 threads. With 1024 elements and 32 threads, the warp needs 1024 / 32 = 32 iterations. How we split the work decides the speed:</p>
+<ul>
+<li><strong>Good:</strong> in each iteration, the 32 threads read 32 neighbouring floats. That is 32 × 4 B = 128 B, which is just <strong>4 sectors</strong>, all fully used.</li>
+<li><strong>Bad:</strong> each thread takes its own chunk of 32 elements (thread 0 gets 0–31, thread 1 gets 32–63, and so on). Now in each iteration the 32 addresses sit far apart, they <strong>don’t share sectors</strong>, and we load 32 sectors while using 4 bytes of each.</li>
+</ul>
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="figures/kernel-optimization/04-3-memory-coalescing.svg" class="img-fluid figure-img"></p>
+<figcaption><strong>Figure</strong>: Same warp, same amount of data. Coalesced access needs 4 sectors; scattered access needs 32.</figcaption>
+</figure>
+</div>
+</section>
+<section id="who-does-the-merging" class="level3">
+<h3 class="anchored" data-anchor-id="who-does-the-merging">Who does the merging?</h3>
+<p>All 32 threads of a warp reach a load step together, so the warp issues <strong>one load instruction carrying 32 addresses</strong>. Inside the SM (split into four sub-cores) sits the <em>coalescer</em>, a piece of special hardware that combines these addresses. It works out the <strong>smallest number of 32-byte sectors</strong> it has to load.</p>
+<ul>
+<li><strong>Best case:</strong> 4 sectors.</li>
+<li><strong>Worst case:</strong> addresses far apart → 32 sectors → lots of traffic.</li>
+</ul>
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="figures/kernel-optimization/05-3-memory-coalescing.svg" class="img-fluid figure-img"></p>
+<figcaption><strong>Figure</strong>: The coalescer turns one warp’s 32 addresses into as few sector loads as possible.</figcaption>
+</figure>
+</div>
+<div class="callout callout-style-simple callout-none no-icon">
+<div class="callout-body d-flex">
+<div class="callout-icon-container">
+<i class="callout-icon no-icon"></i>
+</div>
+<div class="callout-body-container">
+<p><strong>The rule</strong></p>
+<p>Coalescing <strong>happens at the warp level only</strong>, and it applies to <strong>writes as well as reads</strong>. Within a warp, keep the memory addresses <strong>close to each other</strong> both when loading and when storing.</p>
+</div>
+</div>
+</div>
+<p>Reading neighbouring data is common. But in some cases the memory accesses are naturally far apart. Matrix transpose is the classic example.</p>
+</section>
+</section>
+<section id="s4" class="level2">
+<h2 class="anchored" data-anchor-id="s4">4. Case study: matrix transpose</h2>
+<p>In some cases there is no way around a transpose: the data has to be flipped. That is why transpose matters, and why it is worth making fast.</p>
+<p>Input: a 1024 × 1024 matrix split into 32 × 32 blocks. One block has 32 × 32 threads, which is 32 warps; each row of the block is one warp. The matrix is stored in <strong>row-major order</strong>.</p>
+<ul>
+<li><strong>Reads are coalesced naturally.</strong> A warp reads one row, and a row is 32 neighbouring floats.</li>
+<li><strong>Writes are the problem.</strong> That row must become a column of the output. Going down a column jumps by a <strong>stride equal to the number of columns</strong> (1024 floats). Each write lands in its own sector, and only one float of that sector is updated. The writes are <strong>not coalesced</strong>, so writing takes far longer.</li>
+</ul>
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="figures/kernel-optimization/06-4-case-study-matrix-transpose.svg" class="img-fluid figure-img"></p>
+<figcaption><strong>Figure</strong>: Naive transpose. Each warp reads a row well but has to write it down a column.</figcaption>
+</figure>
+</div>
+<p>We could flip it: read <code>A</code> column by column (that is, read Aᵀ) and write <code>B</code> in row-major order. Then the reads are not coalesced and the writes are. That isn’t enough either; it just moves the problem from writes to reads.</p>
+<p><strong>Table</strong>: Bandwidth numbers recorded in class.</p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th>Kernel</th>
+<th>Bandwidth</th>
+<th>Note</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Copy</td>
+<td>≈ 445 GB/s</td>
+<td>no compute, just moving data</td>
+</tr>
+<tr class="even">
+<td>Naive transpose</td>
+<td>≈ 108 GB/s</td>
+<td>uncoalesced writes</td>
+</tr>
+<tr class="odd">
+<td>Optimized transpose</td>
+<td>≈ 510 GB/s</td>
+<td>sections 5–7</td>
+</tr>
+<tr class="even">
+<td>Shared-memory copy</td>
+<td>≈ 515 GB/s</td>
+<td>the target to match</td>
+</tr>
+</tbody>
+</table>
+<p>There is a big gap between naive and optimized. With the right tricks, transpose gets very close to a plain copy.</p>
+</section>
+<section id="s5" class="level2">
+<h2 class="anchored" data-anchor-id="s5">5. Shared memory as a staging area</h2>
+<p>Shared memory is on-chip SRAM: costly, but very fast to access. It has two uses:</p>
+<ol type="1">
+<li><strong>Data reuse.</strong> When threads in a warp work on the same values, load them once, store them in shared memory, and let the threads cooperate.</li>
+<li><strong>Reordering memory accesses.</strong> Use shared memory as a <strong>staging area</strong>. Accesses that are not contiguous cause no trouble here, because cache lines and sectors don’t work against us on-chip.</li>
+</ol>
+<section id="transpose-through-a-shared-tile" class="level3">
+<h3 class="anchored" data-anchor-id="transpose-through-a-shared-tile">Transpose through a shared tile</h3>
+<p>Read 32 values of a row (coalesced) and place them as a row of the tile. Once every row is filled, pick one <em>column</em> of the tile and write it out as a <em>row</em> of the output (coalesced again).</p>
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="figures/kernel-optimization/07-5-shared-memory-as-a-staging-area.svg" class="img-fluid figure-img"></p>
+<figcaption><strong>Figure</strong>: Both trips to global memory are coalesced. The awkward column access only happens inside fast shared memory.</figcaption>
+</figure>
+</div>
+<div class="callout callout-style-simple callout-none no-icon">
+<div class="callout-body d-flex">
+<div class="callout-icon-container">
+<i class="callout-icon no-icon"></i>
+</div>
+<div class="callout-body-container">
+<p><strong>Do we wait for all rows to be filled?</strong></p>
+<p>Yes. A column needs a value from every row, so all threads must finish loading before anyone reads a column. In CUDA this is a <code>__syncthreads()</code> barrier between the load and the write.</p>
+</div>
+</div>
+</div>
+<p>Result: <strong>108 → 299.74 GB/s</strong>. Better, but still short of 510.</p>
+</section>
+<section id="how-big-is-shared-memory" class="level3">
+<h3 class="anchored" data-anchor-id="how-big-is-shared-memory">How big is shared memory?</h3>
+<p>A cache line is 128 bytes, and 1 KiB = 2<sup>10</sup> bytes. So 256 KiB of shared memory holds 256 × 1024 / 128 = <strong>2048 cache lines</strong>.</p>
+</section>
+</section>
+<section id="s6" class="level2">
+<h2 class="anchored" data-anchor-id="s6">6. Bank conflicts</h2>
+<p>Shared memory is split into <strong>32 banks</strong> (bank 0 to bank 31), each <strong>4 bytes</strong> wide. Neighbouring 4-byte words go to neighbouring banks, and after bank 31 it wraps back to bank 0.</p>
+<ul>
+<li>If threads in a warp hit <strong>different banks</strong>, the access takes just <strong>one round</strong>.</li>
+<li>If two addresses fall in the <strong>same bank</strong>, the accesses are <strong>serialized</strong>: two rounds.</li>
+<li>If all 32 requests hit the same bank, we get a <strong>32-way bank conflict</strong>. In general, an <em>N-way</em> conflict means N threads are fighting over one bank.</li>
+</ul>
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="figures/kernel-optimization/08-6-bank-conflicts.svg" class="img-fluid figure-img"></p>
+<figcaption><strong>Figure</strong>: How words map to banks. Writing a row of the tile touches 32 different banks (no conflict). Reading a column touches one bank 32 times.</figcaption>
+</figure>
+</div>
+<p>In our transpose, writing rows into shared memory is fine: no bank conflict. But reading a column means reading words 0, 32, 64, … These are 32 words apart, so they sit in different rows of the <strong>same bank</strong>. All 32 threads contend for the same bank: a 32-way conflict.</p>
+</section>
+<section id="s7" class="level2">
+<h2 class="anchored" data-anchor-id="s7">7. The fix: pad the tile</h2>
+<p>Make the tile <strong>33 wide</strong> instead of 32 (the notes write it as 33 × 33). The spare column is never used. Its only job is to shift each row by one bank, so the cells of a column now land in different banks.</p>
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="figures/kernel-optimization/09-7-the-fix-pad-the-tile.svg" class="img-fluid figure-img"></p>
+<figcaption><strong>Figure</strong>: Bank of each tile cell. One extra column turns a 32-way conflict into none.</figcaption>
+</figure>
+</div>
+<p>Result: <strong>300 → 510 GB/s</strong>.</p>
+</section>
+<section id="s8" class="level2">
+<h2 class="anchored" data-anchor-id="s8">8. Data reuse: tiled matrix multiply</h2>
+<p>Matrix multiply <code>C = A × B</code> reads the same data many times. Every output in one row of C needs the same row of A. If each thread fetches that row from DRAM on its own, we reload the same row of A over and over. That is bad.</p>
+<p>The fix is a <strong>tiled matmul</strong>. Split C into tiles and give each tile to one thread block. A tile of C needs a strip of rows from A and a strip of columns from B. The block loads these strips piece by piece into shared memory, and every thread in the block reuses each piece.</p>
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="figures/kernel-optimization/10-8-data-reuse-tiled-matrix-multiply.svg" class="img-fluid figure-img"></p>
+<figcaption><strong>Figure</strong>: Tiled matmul. Each piece of A and B comes from DRAM once per block, not once per thread.</figcaption>
+</figure>
+</div>
+<p>Shared memory is on-chip SRAM, so the sector rules from section 3 don’t apply there. Threads can read it in a far more random order, as long as they avoid bank conflicts (section 6).</p>
+</section>
+<section id="s9" class="level2">
+<h2 class="anchored" data-anchor-id="s9">9. Hiding DRAM latency</h2>
+<p>An SM sends memory requests over time. If each request waits for the one before it, the memory system sits idle most of the time. We want <strong>many requests in flight together</strong>, so that the bandwidth is saturated. For that, the requests must be <strong>independent</strong>: no request may need the result of another.</p>
+<section id="loop-unrolling" class="level3">
+<h3 class="anchored" data-anchor-id="loop-unrolling">Loop unrolling</h3>
+<p>Take a simple loop:</p>
+<pre><code>for (i = 0; i &lt; N; i++) {
+    c[i] = a[i] + b[i];
+}</code></pre>
+<p>The compiler, or we by hand, can unroll it so that each pass handles four elements:</p>
+<pre><code>for (i = 0; i &lt; N; i += 4) {      // assume N is a multiple of 4
+    c[i]   = a[i]   + b[i];
+    c[i+1] = a[i+1] + b[i+1];
+    c[i+2] = a[i+2] + b[i+2];
+    c[i+3] = a[i+3] + b[i+3];
+}</code></pre>
+<p>Now each pass asks for the data of all four elements up front. The four loads don’t depend on each other, so the hardware can send these neighbouring requests together instead of waiting on each one.</p>
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="figures/kernel-optimization/11-9-hiding-dram-latency.svg" class="img-fluid figure-img"></p>
+<figcaption><strong>Figure</strong>: Same four loads. Sent one after another, we wait four times; sent together, we wait about once.</figcaption>
+</figure>
+</div>
+</section>
+</section>
+<section id="s10" class="level2">
+<h2 class="anchored" data-anchor-id="s10">10. Occupancy</h2>
+<p>A second way to hide latency is to keep many threads on each SM. While some warps wait for DRAM, others can run.</p>
+<div class="callout callout-style-simple callout-none no-icon">
+<div class="callout-body d-flex">
+<div class="callout-icon-container">
+<i class="callout-icon no-icon"></i>
+</div>
+<div class="callout-body-container">
+<p><strong>Definition</strong></p>
+<p><strong>Occupancy</strong> = number of threads running on an SM ÷ maximum number of threads an SM supports.</p>
+</div>
+</div>
+</div>
+<section id="what-one-sm-has-a100" class="level3">
+<h3 class="anchored" data-anchor-id="what-one-sm-has-a100">What one SM has (A100)</h3>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th>Resource</th>
+<th>Per SM</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Thread slots</td>
+<td>2,048 threads (64 warps)</td>
+</tr>
+<tr class="even">
+<td>Thread-block slots</td>
+<td>32 blocks</td>
+</tr>
+<tr class="odd">
+<td>Registers</td>
+<td>65,536 (64 K)</td>
+</tr>
+<tr class="even">
+<td>Shared memory</td>
+<td>192 KB</td>
+</tr>
+</tbody>
+</table>
+<p>A single block can hold at most 1,024 threads.</p>
+</section>
+<section id="example-blocks-that-are-too-small" class="level3">
+<h3 class="anchored" data-anchor-id="example-blocks-that-are-too-small">Example: blocks that are too small</h3>
+<p>Say each block has 32 threads. The SM has only 32 block slots, so at most 32 × 32 = 1,024 threads run at once. Occupancy = 1,024 / 2,048 = <strong>50%</strong>: half the thread slots sit empty. Blocks of 64 threads would fill all 2,048.</p>
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="figures/kernel-optimization/12-10-occupancy.svg" class="img-fluid figure-img"></p>
+<figcaption><strong>Figure</strong>: Block-slot limit. With tiny blocks, we run out of block slots before we run out of thread slots.</figcaption>
+</figure>
+</div>
+</section>
+<section id="shared-memory-per-thread" class="level3">
+<h3 class="anchored" data-anchor-id="shared-memory-per-thread">Shared memory per thread</h3>
+<p>To run all 2,048 threads, each thread can use at most 192 KB / 2,048 = 192 × 1024 / 2048 = <strong>96 bytes</strong> of shared memory.</p>
+<p>Tiled matmul with 16 × 16 tiles: a block of 16 × 16 threads keeps three 16 × 16 tiles of floats (from A, B and C). That is 16 × 16 × 4 B × 3 / (16 × 16 threads) = <strong>12 bytes per thread</strong>. This is well under 96, so shared memory doesn’t limit us.</p>
+<p>Rectangular tiles change this. A tile 16 wide but very long needs far more shared memory per thread, and then shared memory can cap occupancy.</p>
+</section>
+<section id="registers-per-thread" class="level3">
+<h3 class="anchored" data-anchor-id="registers-per-thread">Registers per thread</h3>
+<p>65,536 / 2,048 = <strong>32 registers per thread</strong> at full occupancy. A kernel that uses many local variables needs more registers, so registers can become the limit.</p>
+<div class="callout callout-style-simple callout-none no-icon">
+<div class="callout-body d-flex">
+<div class="callout-icon-container">
+<i class="callout-icon no-icon"></i>
+</div>
+<div class="callout-body-container">
+<p><strong>What stops us reaching 2,048 threads?</strong></p>
+<ol type="1">
+<li>Thread-block slots</li>
+<li>Shared memory</li>
+<li>Registers</li>
+</ol>
+</div>
+</div>
+</div>
+</section>
+<section id="occupancy-tuning" class="level3">
+<h3 class="anchored" data-anchor-id="occupancy-tuning">Occupancy tuning</h3>
+<p>We can’t tell a kernel’s occupancy just by reading the code, because we don’t know how many registers it will use. A <strong>profiler</strong> tells us. We then change the kernel (block size, tile size, local variables) and measure again, trying to maximize occupancy. This loop is called <strong>occupancy tuning</strong>. Keep the threads per block a power of 2.</p>
+</section>
+</section>
+<section id="s11" class="level2">
+<h2 class="anchored" data-anchor-id="s11">11. Quantization: tiles that don’t fit</h2>
+<p>Take matmul <code>A × B = C</code>, where A is [M, N], B is [N, K] and C is [M, K]. We split C into tiles (for example 16 × 16 or 128 × 128), and each tile is one thread block.</p>
+<section id="tile-quantization" class="level3">
+<h3 class="anchored" data-anchor-id="tile-quantization">Tile quantization</h3>
+<p>Let M = 256 and use 128 × 128 tiles. With K = 256, C splits into 2 × 2 = 4 full tiles. With K = 260 instead of 256, we need a third column of tiles: <strong>2 more tiles</strong>, each holding just 4 useful columns out of 128. We still launch full blocks for them, so most of their work is wasted. This waste is <strong>tile quantization</strong>.</p>
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="figures/kernel-optimization/13-11-quantization-tiles-that-don-t-fit.svg" class="img-fluid figure-img"></p>
+<figcaption><strong>Figure</strong>: Output C with 128 × 128 tiles. Four extra columns cost two whole extra blocks.</figcaption>
+</figure>
+</div>
+<p>The fix: choose matrix sizes that the tile size divides evenly, preferably multiples of a large power of 2. Then choose the tile size to match.</p>
+</section>
+<section id="wave-quantization" class="level3">
+<h3 class="anchored" data-anchor-id="wave-quantization">Wave quantization</h3>
+<p>Each tile is one block, and the GPU can only keep so many blocks active at one time. So blocks run in waves. If the last wave holds only a few blocks, most SMs sit idle while it finishes.</p>
+</section>
+</section>
+<section id="s12" class="level2">
+<h2 class="anchored" data-anchor-id="s12">12. Summary</h2>
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="figures/kernel-optimization/14-12-summary.svg" class="img-fluid figure-img"></p>
+<figcaption><strong>Figure</strong>: Transpose bandwidth after each fix, against the shared-memory copy line.</figcaption>
+</figure>
+</div>
+<div class="callout callout-style-simple callout-none no-icon">
+<div class="callout-body d-flex">
+<div class="callout-icon-container">
+<i class="callout-icon no-icon"></i>
+</div>
+<div class="callout-body-container">
+<p><strong>Key ideas</strong></p>
+<ul>
+<li>Memory-bound kernels are slow because of <em>how</em> they touch memory, not how much maths they do.</li>
+<li>Memory hands out 32-byte sectors (8 floats). When a warp’s 32 threads read 32 neighbouring floats, 4 sectors serve them all: the best case.</li>
+<li>Coalescing happens per warp, for both reads and writes. The coalescer merges a warp’s addresses into as few sectors as it can.</li>
+<li>When a pattern can’t be coalesced (transpose), stage the data in shared memory and do the reshuffle on-chip.</li>
+<li>Shared memory has 32 banks of 4 bytes. Threads hitting the same bank wait in line.</li>
+<li>Pad the tile by one column (32 → 33) to spread a column across all 32 banks.</li>
+<li>Caches are small but fast; DRAM is big but slow. So make as few DRAM accesses as possible, and hide the latency of the rest.</li>
+<li>Tiled matmul: load each piece of A and B into shared memory once, and let every thread in the block reuse it.</li>
+<li>Unroll loops so each thread has several independent loads in flight.</li>
+<li>Occupancy = threads running ÷ max threads per SM. Block slots, shared memory and registers can each cap it. Use a profiler to tune it.</li>
+<li>Pick matrix sizes the tile size divides evenly, or the edge tiles waste whole blocks.</li>
+</ul>
+</div>
+</div>
+</div>
+</section>
+
+
+<div id="quarto-appendix" class="default"><section id="footnotes" class="footnotes footnotes-end-of-document" role="doc-endnotes"><h2 class="anchored quarto-appendix-heading">Footnotes</h2>
+
+<ol>
+<li id="fn1"><p>Bandwidth numbers from GA102 whitepaper. Latency values come from benchmark estimates in our GPU Architecture notes. We converted latency values from nanoseconds unit to clock cycles using 1695 MHz as the clock frequency.<a href="#fnref1" class="footnote-back" role="doc-backlink">↩︎</a></p></li>
+</ol>
+</section></div></main>
+<!-- /main column -->
+<script id="quarto-html-after-body" type="application/javascript">
+window.document.addEventListener("DOMContentLoaded", function (event) {
+  const toggleBodyColorMode = (bsSheetEl) => {
+    const mode = bsSheetEl.getAttribute("data-mode");
+    const bodyEl = window.document.querySelector("body");
+    if (mode === "dark") {
+      bodyEl.classList.add("quarto-dark");
+      bodyEl.classList.remove("quarto-light");
+    } else {
+      bodyEl.classList.add("quarto-light");
+      bodyEl.classList.remove("quarto-dark");
+    }
+  }
+  const toggleBodyColorPrimary = () => {
+    const bsSheetEl = window.document.querySelector("link#quarto-bootstrap");
+    if (bsSheetEl) {
+      toggleBodyColorMode(bsSheetEl);
+    }
+  }
+  toggleBodyColorPrimary();  
+  const icon = "";
+  const anchorJS = new window.AnchorJS();
+  anchorJS.options = {
+    placement: 'right',
+    icon: icon
+  };
+  anchorJS.add('.anchored');
+  const isCodeAnnotation = (el) => {
+    for (const clz of el.classList) {
+      if (clz.startsWith('code-annotation-')) {                     
+        return true;
+      }
+    }
+    return false;
+  }
+  const onCopySuccess = function(e) {
+    // button target
+    const button = e.trigger;
+    // don't keep focus
+    button.blur();
+    // flash "checked"
+    button.classList.add('code-copy-button-checked');
+    var currentTitle = button.getAttribute("title");
+    button.setAttribute("title", "Copied!");
+    let tooltip;
+    if (window.bootstrap) {
+      button.setAttribute("data-bs-toggle", "tooltip");
+      button.setAttribute("data-bs-placement", "left");
+      button.setAttribute("data-bs-title", "Copied!");
+      tooltip = new bootstrap.Tooltip(button, 
+        { trigger: "manual", 
+          customClass: "code-copy-button-tooltip",
+          offset: [0, -8]});
+      tooltip.show();    
+    }
+    setTimeout(function() {
+      if (tooltip) {
+        tooltip.hide();
+        button.removeAttribute("data-bs-title");
+        button.removeAttribute("data-bs-toggle");
+        button.removeAttribute("data-bs-placement");
+      }
+      button.setAttribute("title", currentTitle);
+      button.classList.remove('code-copy-button-checked');
+    }, 1000);
+    // clear code selection
+    e.clearSelection();
+  }
+  const getTextToCopy = function(trigger) {
+      const codeEl = trigger.previousElementSibling.cloneNode(true);
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+  }
+  const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+    text: getTextToCopy
+  });
+  clipboard.on('success', onCopySuccess);
+  if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+    const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+      text: getTextToCopy,
+      container: window.document.getElementById('quarto-embedded-source-code-modal')
+    });
+    clipboardModal.on('success', onCopySuccess);
+  }
+    var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+    var mailtoRegex = new RegExp(/^mailto:/);
+      var filterRegex = new RegExp('/' + window.location.host + '/');
+    var isInternal = (href) => {
+        return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+    }
+    // Inspect non-navigation links and adorn them if external
+ 	var links = window.document.querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+    for (var i=0; i<links.length; i++) {
+      const link = links[i];
+      if (!isInternal(link.href)) {
+        // undo the damage that might have been done by quarto-nav.js in the case of
+        // links that we want to consider external
+        if (link.dataset.originalHref !== undefined) {
+          link.href = link.dataset.originalHref;
+        }
+      }
+    }
+  function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+    const config = {
+      allowHTML: true,
+      maxWidth: 500,
+      delay: 100,
+      arrow: false,
+      appendTo: function(el) {
+          return el.parentElement;
+      },
+      interactive: true,
+      interactiveBorder: 10,
+      theme: 'quarto',
+      placement: 'bottom-start',
+    };
+    if (contentFn) {
+      config.content = contentFn;
+    }
+    if (onTriggerFn) {
+      config.onTrigger = onTriggerFn;
+    }
+    if (onUntriggerFn) {
+      config.onUntrigger = onUntriggerFn;
+    }
+    window.tippy(el, config); 
+  }
+  const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+  for (var i=0; i<noterefs.length; i++) {
+    const ref = noterefs[i];
+    tippyHover(ref, function() {
+      // use id or data attribute instead here
+      let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+      try { href = new URL(href).hash; } catch {}
+      const id = href.replace(/^#\/?/, "");
+      const note = window.document.getElementById(id);
+      if (note) {
+        return note.innerHTML;
+      } else {
+        return "";
+      }
+    });
+  }
+  const xrefs = window.document.querySelectorAll('a.quarto-xref');
+  const processXRef = (id, note) => {
+    // Strip column container classes
+    const stripColumnClz = (el) => {
+      el.classList.remove("page-full", "page-columns");
+      if (el.children) {
+        for (const child of el.children) {
+          stripColumnClz(child);
+        }
+      }
+    }
+    stripColumnClz(note)
+    if (id === null || id.startsWith('sec-')) {
+      // Special case sections, only their first couple elements
+      const container = document.createElement("div");
+      if (note.children && note.children.length > 2) {
+        container.appendChild(note.children[0].cloneNode(true));
+        for (let i = 1; i < note.children.length; i++) {
+          const child = note.children[i];
+          if (child.tagName === "P" && child.innerText === "") {
+            continue;
+          } else {
+            container.appendChild(child.cloneNode(true));
+            break;
+          }
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(container);
+        }
+        return container.innerHTML
+      } else {
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        return note.innerHTML;
+      }
+    } else {
+      // Remove any anchor links if they are present
+      const anchorLink = note.querySelector('a.anchorjs-link');
+      if (anchorLink) {
+        anchorLink.remove();
+      }
+      if (window.Quarto?.typesetMath) {
+        window.Quarto.typesetMath(note);
+      }
+      if (note.classList.contains("callout")) {
+        return note.outerHTML;
+      } else {
+        return note.innerHTML;
+      }
+    }
+  }
+  for (var i=0; i<xrefs.length; i++) {
+    const xref = xrefs[i];
+    tippyHover(xref, undefined, function(instance) {
+      instance.disable();
+      let url = xref.getAttribute('href');
+      let hash = undefined; 
+      if (url.startsWith('#')) {
+        hash = url;
+      } else {
+        try { hash = new URL(url).hash; } catch {}
+      }
+      if (hash) {
+        const id = hash.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note !== null) {
+          try {
+            const html = processXRef(id, note.cloneNode(true));
+            instance.setContent(html);
+          } finally {
+            instance.enable();
+            instance.show();
+          }
+        } else {
+          // See if we can fetch this
+          fetch(url.split('#')[0])
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.getElementById(id);
+            if (note !== null) {
+              const html = processXRef(id, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      } else {
+        // See if we can fetch a full url (with no hash to target)
+        // This is a special case and we should probably do some content thinning / targeting
+        fetch(url)
+        .then(res => res.text())
+        .then(html => {
+          const parser = new DOMParser();
+          const htmlDoc = parser.parseFromString(html, "text/html");
+          const note = htmlDoc.querySelector('main.content');
+          if (note !== null) {
+            // This should only happen for chapter cross references
+            // (since there is no id in the URL)
+            // remove the first header
+            if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+              note.children[0].remove();
+            }
+            const html = processXRef(null, note);
+            instance.setContent(html);
+          } 
+        }).finally(() => {
+          instance.enable();
+          instance.show();
+        });
+      }
+    }, function(instance) {
+    });
+  }
+      let selectedAnnoteEl;
+      const selectorForAnnotation = ( cell, annotation) => {
+        let cellAttr = 'data-code-cell="' + cell + '"';
+        let lineAttr = 'data-code-annotation="' +  annotation + '"';
+        const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+        return selector;
+      }
+      const selectCodeLines = (annoteEl) => {
+        const doc = window.document;
+        const targetCell = annoteEl.getAttribute("data-target-cell");
+        const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+        const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+        const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+        const lineIds = lines.map((line) => {
+          return targetCell + "-" + line;
+        })
+        let top = null;
+        let height = null;
+        let parent = null;
+        if (lineIds.length > 0) {
+            //compute the position of the single el (top and bottom and make a div)
+            const el = window.document.getElementById(lineIds[0]);
+            top = el.offsetTop;
+            height = el.offsetHeight;
+            parent = el.parentElement.parentElement;
+          if (lineIds.length > 1) {
+            const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+            const bottom = lastEl.offsetTop + lastEl.offsetHeight;
+            height = bottom - top;
+          }
+          if (top !== null && height !== null && parent !== null) {
+            // cook up a div (if necessary) and position it 
+            let div = window.document.getElementById("code-annotation-line-highlight");
+            if (div === null) {
+              div = window.document.createElement("div");
+              div.setAttribute("id", "code-annotation-line-highlight");
+              div.style.position = 'absolute';
+              parent.appendChild(div);
+            }
+            div.style.top = top - 2 + "px";
+            div.style.height = height + 4 + "px";
+            div.style.left = 0;
+            let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+            if (gutterDiv === null) {
+              gutterDiv = window.document.createElement("div");
+              gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+              gutterDiv.style.position = 'absolute';
+              const codeCell = window.document.getElementById(targetCell);
+              const gutter = codeCell.querySelector('.code-annotation-gutter');
+              gutter.appendChild(gutterDiv);
+            }
+            gutterDiv.style.top = top - 2 + "px";
+            gutterDiv.style.height = height + 4 + "px";
+          }
+          selectedAnnoteEl = annoteEl;
+        }
+      };
+      const unselectCodeLines = () => {
+        const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+        elementsIds.forEach((elId) => {
+          const div = window.document.getElementById(elId);
+          if (div) {
+            div.remove();
+          }
+        });
+        selectedAnnoteEl = undefined;
+      };
+        // Handle positioning of the toggle
+    window.addEventListener(
+      "resize",
+      throttle(() => {
+        elRect = undefined;
+        if (selectedAnnoteEl) {
+          selectCodeLines(selectedAnnoteEl);
+        }
+      }, 10)
+    );
+    function throttle(fn, ms) {
+    let throttle = false;
+    let timer;
+      return (...args) => {
+        if(!throttle) { // first call gets through
+            fn.apply(this, args);
+            throttle = true;
+        } else { // all the others get throttled
+            if(timer) clearTimeout(timer); // cancel #2
+            timer = setTimeout(() => {
+              fn.apply(this, args);
+              timer = throttle = false;
+            }, ms);
+        }
+      };
+    }
+      // Attach click handler to the DT
+      const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+      for (const annoteDlNode of annoteDls) {
+        annoteDlNode.addEventListener('click', (event) => {
+          const clickedEl = event.target;
+          if (clickedEl !== selectedAnnoteEl) {
+            unselectCodeLines();
+            const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+            if (activeEl) {
+              activeEl.classList.remove('code-annotation-active');
+            }
+            selectCodeLines(clickedEl);
+            clickedEl.classList.add('code-annotation-active');
+          } else {
+            // Unselect the line
+            unselectCodeLines();
+            clickedEl.classList.remove('code-annotation-active');
+          }
+        });
+      }
+  const findCites = (el) => {
+    const parentEl = el.parentElement;
+    if (parentEl) {
+      const cites = parentEl.dataset.cites;
+      if (cites) {
+        return {
+          el,
+          cites: cites.split(' ')
+        };
+      } else {
+        return findCites(el.parentElement)
+      }
+    } else {
+      return undefined;
+    }
+  };
+  var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+  for (var i=0; i<bibliorefs.length; i++) {
+    const ref = bibliorefs[i];
+    const citeInfo = findCites(ref);
+    if (citeInfo) {
+      tippyHover(citeInfo.el, function() {
+        var popup = window.document.createElement('div');
+        citeInfo.cites.forEach(function(cite) {
+          var citeDiv = window.document.createElement('div');
+          citeDiv.classList.add('hanging-indent');
+          citeDiv.classList.add('csl-entry');
+          var biblioDiv = window.document.getElementById('ref-' + cite);
+          if (biblioDiv) {
+            citeDiv.innerHTML = biblioDiv.innerHTML;
+          }
+          popup.appendChild(citeDiv);
+        });
+        return popup.innerHTML;
+      });
+    }
+  }
+});
+</script>
+</div> <!-- /content -->
+
+
+
+
+<script src="kernel_optimization_files/libs/quarto-html/zenscroll-min.js"></script>
+</body></html>
