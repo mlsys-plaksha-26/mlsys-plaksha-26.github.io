@@ -36,6 +36,35 @@ ul.task-list li input[type="checkbox"] {
 <link href="kernel_optimization_files/libs/bootstrap/bootstrap-6c8863d5bc949aecf8839d18886be96b.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
 <style>html{ scroll-behavior: smooth; }</style>
 
+  <script src="https://cdnjs.cloudflare.com/polyfill/v3/polyfill.min.js?features=es6"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml-full.js" type="text/javascript"></script>
+
+<script type="text/javascript">
+const typesetMath = (el) => {
+  if (window.MathJax) {
+    // MathJax Typeset
+    window.MathJax.typeset([el]);
+  } else if (window.katex) {
+    // KaTeX Render
+    var mathElements = el.getElementsByClassName("math");
+    var macros = [];
+    for (var i = 0; i < mathElements.length; i++) {
+      var texText = mathElements[i].firstChild;
+      if (mathElements[i].tagName == "SPAN") {
+        window.katex.render(texText.data, mathElements[i], {
+          displayMode: mathElements[i].classList.contains('display'),
+          throwOnError: false,
+          macros: macros,
+          fleqn: false
+        });
+      }
+    }
+  }
+}
+window.Quarto = {
+  typesetMath
+};
+</script>
 
 <link rel="stylesheet" href="../../styles.css">
 </head>
@@ -50,41 +79,16 @@ ul.task-list li input[type="checkbox"] {
   <ul>
   <li><a href="#performance-bottlenecks" id="toc-performance-bottlenecks" class="nav-link active" data-scroll-target="#performance-bottlenecks">1. Performance Bottlenecks</a></li>
   <li><a href="#revisiting-gpu-memory-architecture" id="toc-revisiting-gpu-memory-architecture" class="nav-link" data-scroll-target="#revisiting-gpu-memory-architecture">2. Revisiting GPU Memory Architecture</a></li>
-  <li><a href="#memory-coalescing" id="toc-memory-coalescing" class="nav-link" data-scroll-target="#memory-coalescing">3. Memory coalescing</a>
+  <li><a href="#common-optimization-techniques" id="toc-common-optimization-techniques" class="nav-link" data-scroll-target="#common-optimization-techniques">3. Common Optimization Techniques</a>
   <ul class="collapse">
-  <li><a href="#matrices-are-stored-in-row-major-order" id="toc-matrices-are-stored-in-row-major-order" class="nav-link" data-scroll-target="#matrices-are-stored-in-row-major-order">Matrices are stored in row-major order</a></li>
-  <li><a href="#memory-hands-out-data-in-sectors" id="toc-memory-hands-out-data-in-sectors" class="nav-link" data-scroll-target="#memory-hands-out-data-in-sectors">Memory hands out data in sectors</a></li>
-  <li><a href="#example-outi-2-ini" id="toc-example-outi-2-ini" class="nav-link" data-scroll-target="#example-outi-2-ini">Example: <code>out[i] = 2 * in[i]</code></a></li>
-  <li><a href="#example-copy-1024-floats-from-a-to-b-with-one-warp" id="toc-example-copy-1024-floats-from-a-to-b-with-one-warp" class="nav-link" data-scroll-target="#example-copy-1024-floats-from-a-to-b-with-one-warp">Example: copy 1024 floats from <code>a</code> to <code>b</code> with one warp</a></li>
-  <li><a href="#who-does-the-merging" id="toc-who-does-the-merging" class="nav-link" data-scroll-target="#who-does-the-merging">Who does the merging?</a></li>
+  <li><a href="#cooperation-via-shared-memory" id="toc-cooperation-via-shared-memory" class="nav-link" data-scroll-target="#cooperation-via-shared-memory">3.1 Cooperation via Shared Memory</a></li>
+  <li><a href="#memory-coalescing" id="toc-memory-coalescing" class="nav-link" data-scroll-target="#memory-coalescing">3.2 Memory Coalescing</a></li>
+  <li><a href="#case-study-optimizing-matrix-transpose" id="toc-case-study-optimizing-matrix-transpose" class="nav-link" data-scroll-target="#case-study-optimizing-matrix-transpose">3.3 Case Study: Optimizing Matrix Transpose</a></li>
+  <li><a href="#bank-conflicts" id="toc-bank-conflicts" class="nav-link" data-scroll-target="#bank-conflicts">3.4 Bank conflicts</a></li>
+  <li><a href="#hiding-memory-latency" id="toc-hiding-memory-latency" class="nav-link" data-scroll-target="#hiding-memory-latency">3.5 Hiding Memory Latency</a></li>
+  <li><a href="#understanding-occupancy" id="toc-understanding-occupancy" class="nav-link" data-scroll-target="#understanding-occupancy">3.6 Understanding Occupancy</a></li>
+  <li><a href="#tile-and-wave-quantization" id="toc-tile-and-wave-quantization" class="nav-link" data-scroll-target="#tile-and-wave-quantization">3.5 Tile and Wave Quantization</a></li>
   </ul></li>
-  <li><a href="#s4" id="toc-s4" class="nav-link" data-scroll-target="#s4">4. Case study: matrix transpose</a></li>
-  <li><a href="#s5" id="toc-s5" class="nav-link" data-scroll-target="#s5">5. Shared memory as a staging area</a>
-  <ul class="collapse">
-  <li><a href="#transpose-through-a-shared-tile" id="toc-transpose-through-a-shared-tile" class="nav-link" data-scroll-target="#transpose-through-a-shared-tile">Transpose through a shared tile</a></li>
-  <li><a href="#how-big-is-shared-memory" id="toc-how-big-is-shared-memory" class="nav-link" data-scroll-target="#how-big-is-shared-memory">How big is shared memory?</a></li>
-  </ul></li>
-  <li><a href="#s6" id="toc-s6" class="nav-link" data-scroll-target="#s6">6. Bank conflicts</a></li>
-  <li><a href="#s7" id="toc-s7" class="nav-link" data-scroll-target="#s7">7. The fix: pad the tile</a></li>
-  <li><a href="#s8" id="toc-s8" class="nav-link" data-scroll-target="#s8">8. Data reuse: tiled matrix multiply</a></li>
-  <li><a href="#s9" id="toc-s9" class="nav-link" data-scroll-target="#s9">9. Hiding DRAM latency</a>
-  <ul class="collapse">
-  <li><a href="#loop-unrolling" id="toc-loop-unrolling" class="nav-link" data-scroll-target="#loop-unrolling">Loop unrolling</a></li>
-  </ul></li>
-  <li><a href="#s10" id="toc-s10" class="nav-link" data-scroll-target="#s10">10. Occupancy</a>
-  <ul class="collapse">
-  <li><a href="#what-one-sm-has-a100" id="toc-what-one-sm-has-a100" class="nav-link" data-scroll-target="#what-one-sm-has-a100">What one SM has (A100)</a></li>
-  <li><a href="#example-blocks-that-are-too-small" id="toc-example-blocks-that-are-too-small" class="nav-link" data-scroll-target="#example-blocks-that-are-too-small">Example: blocks that are too small</a></li>
-  <li><a href="#shared-memory-per-thread" id="toc-shared-memory-per-thread" class="nav-link" data-scroll-target="#shared-memory-per-thread">Shared memory per thread</a></li>
-  <li><a href="#registers-per-thread" id="toc-registers-per-thread" class="nav-link" data-scroll-target="#registers-per-thread">Registers per thread</a></li>
-  <li><a href="#occupancy-tuning" id="toc-occupancy-tuning" class="nav-link" data-scroll-target="#occupancy-tuning">Occupancy tuning</a></li>
-  </ul></li>
-  <li><a href="#s11" id="toc-s11" class="nav-link" data-scroll-target="#s11">11. Quantization: tiles that don’t fit</a>
-  <ul class="collapse">
-  <li><a href="#tile-quantization" id="toc-tile-quantization" class="nav-link" data-scroll-target="#tile-quantization">Tile quantization</a></li>
-  <li><a href="#wave-quantization" id="toc-wave-quantization" class="nav-link" data-scroll-target="#wave-quantization">Wave quantization</a></li>
-  </ul></li>
-  <li><a href="#s12" id="toc-s12" class="nav-link" data-scroll-target="#s12">12. Summary</a></li>
   </ul>
 </nav>
 </div>
@@ -200,11 +204,33 @@ ul.task-list li input[type="checkbox"] {
 </ol>
 </section>
 </section>
-<section id="memory-coalescing" class="level2">
-<h2 class="anchored" data-anchor-id="memory-coalescing">3. Memory coalescing</h2>
+<section id="common-optimization-techniques" class="level2">
+<h2 class="anchored" data-anchor-id="common-optimization-techniques">3. Common Optimization Techniques</h2>
+<p>We now discuss the most commonly used kernel optimization techniques. The benefit derived from a particular technique depends on whether the resource the technique targets was really the bottleneck for our kernel. Identifying the optimization that must be applied to a given kernel implementation is a critical process.</p>
+<section id="cooperation-via-shared-memory" class="level3">
+<h3 class="anchored" data-anchor-id="cooperation-via-shared-memory">3.1 Cooperation via Shared Memory</h3>
+<p>A kernel may involve multiple threads in a block wanting to read from the same set of global memory addresses. To reduce the global memory traffic <a href="#fn2" class="footnote-ref" id="fnref2" role="doc-noteref"><sup>2</sup></a>, we may explicitly let the threads in a block cooperate using shared memory. When possible, a data structure can be partitioned into subsets called <em>tiles</em>. A tile is loaded into shared memory and all threads in block read from it. Once done, the next tile is loaded. Shared memory has lower latency and higher bandwidth than global memory, so accesses to it are generally fast. However, shared memory is also much smaller than global memory and tiles of all concurrently executing blocks on an SM should fit there. Hence, tile size needs careful consideration. <a href="#fn3" class="footnote-ref" id="fnref3" role="doc-noteref"><sup>3</sup></a></p>
+<p><strong>Example: Tiled Matrix Multiply</strong></p>
+<p>Matrix multiply <span class="math inline">\(C = A \times B\)</span> is a kernel which presents a lot of potential for data reuse. We already discussed this in some detail in our slides on CUDA Programming (topic 5). We review it briefly here. Recall that <span class="math inline">\((i, j)\)</span> coordinate of output does dot product of row <span class="math inline">\(i\)</span> of matrix <span class="math inline">\(A\)</span> and column <span class="math inline">\(j\)</span> of matrix <span class="math inline">\(B\)</span>. Consider the thread corresponding to <span class="math inline">\((i, j')\)</span> coordinate of <span class="math inline">\(C\)</span>; it will need the same row <span class="math inline">\(i\)</span> of <span class="math inline">\(A\)</span>. Similarly, threads computing <span class="math inline">\((i, j)\)</span> and $(i’, j) elements of <span class="math inline">\(C\)</span> reuse column <span class="math inline">\(j\)</span> of <span class="math inline">\(B\)</span>.</p>
+<p>If we let the threads in a block make independent requests, the global memory traffic is likely to be high. Instead, we could partition matrices <span class="math inline">\(A\)</span> and <span class="math inline">\(B\)</span> into tiles and iterate over these tiles. At each iteration, the block loads the needed <span class="math inline">\(A\)</span> and <span class="math inline">\(B\)</span> tiles into shared memory; threads in the block reuse them, accumulating the partial sums in their registers. At the end, we would have computed the output values for the whole block together and the output tile is written to global memory.</p>
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="figures/kernel-optimization/10-8-data-reuse-tiled-matrix-multiply.svg" class="img-fluid figure-img"></p>
+<figcaption><strong>Figure</strong>: Tiled matrix multiplication. Each tile of A and B comes from global memory once per block.</figcaption>
+</figure>
+</div>
+<p>Assignment 1 illustrated a couple of relevant points:</p>
+<ol type="1">
+<li><p>The tile shapes of <span class="math inline">\(A, B, C\)</span> need not be the same as block shape. One thread computing one output element is not the only way to think about work distribution in matmul.</p></li>
+<li><p>Concurrent read/writes to shared memory by threads in a block have to make use of appropriate synchronization mechanisms (e.g, <code>__syncthreads()</code>) for correctness. Specifically, we need to impose a synchronization barrier between loading of a tile and its use by any thread for computation. We also need to impose a synchronization barrier between the reading of tile values and the loading of the next tile.</p></li>
+</ol>
+<p>In addition, we will see shortly that shared memory organization can make accesses to it inefficient due to bank conflicts unless care is taken to avoid it.</p>
+</section>
+<section id="memory-coalescing" class="level3">
+<h3 class="anchored" data-anchor-id="memory-coalescing">3.2 Memory Coalescing</h3>
 <p>Memory access lags behind compute. Every trip from the SMs, through L2, out to device RAM is very expensive. So the question is: how do we make each trip count?</p>
-<section id="matrices-are-stored-in-row-major-order" class="level3">
-<h3 class="anchored" data-anchor-id="matrices-are-stored-in-row-major-order">Matrices are stored in row-major order</h3>
+<section id="row-major-layout" class="level4">
+<h4 class="anchored" data-anchor-id="row-major-layout">Row-major layout</h4>
 <p>A matrix is stored as one long line of bytes, row after row. Walking along a row is fast; walking down a column is slow. Why? Neighbours in a row sit next to each other in memory, so one fetch brings in several of them. Neighbours in a column sit a whole row apart.</p>
 <div class="quarto-figure quarto-figure-center">
 <figure class="figure">
@@ -213,17 +239,17 @@ ul.task-list li input[type="checkbox"] {
 </figure>
 </div>
 </section>
-<section id="memory-hands-out-data-in-sectors" class="level3">
-<h3 class="anchored" data-anchor-id="memory-hands-out-data-in-sectors">Memory hands out data in sectors</h3>
+<section id="memory-sectors" class="level4">
+<h4 class="anchored" data-anchor-id="memory-sectors">Memory sectors</h4>
 <p>Device RAM never returns a single float. It returns a whole <strong>32-byte sector</strong>, which is <strong>8 floats</strong> (a float is 4 bytes). Fetching 4 bytes costs about the same as fetching 32, so <strong>try to use all 8 floats</strong>.</p>
 <p>Four sectors make up one <strong>128-byte</strong> cache line, which is exactly 32 floats: one per thread in a warp.</p>
 </section>
-<section id="example-outi-2-ini" class="level3">
-<h3 class="anchored" data-anchor-id="example-outi-2-ini">Example: <code>out[i] = 2 * in[i]</code></h3>
+<section id="example-outi-2-ini" class="level4">
+<h4 class="anchored" data-anchor-id="example-outi-2-ini">Example: <code>out[i] = 2 * in[i]</code></h4>
 <p>Thread <code>i</code> reads the float at address <code>in + 4*i</code>. Thread 0 reads bytes 0–3, thread 1 reads bytes 4–7, thread 2 reads bytes 8–11, and so on. These all fall in the same sector, so <strong>one sector can serve several threads</strong>.</p>
 </section>
-<section id="example-copy-1024-floats-from-a-to-b-with-one-warp" class="level3">
-<h3 class="anchored" data-anchor-id="example-copy-1024-floats-from-a-to-b-with-one-warp">Example: copy 1024 floats from <code>a</code> to <code>b</code> with one warp</h3>
+<section id="example-copy-1024-floats-from-a-to-b-with-one-warp" class="level4">
+<h4 class="anchored" data-anchor-id="example-copy-1024-floats-from-a-to-b-with-one-warp">Example: copy 1024 floats from <code>a</code> to <code>b</code> with one warp</h4>
 <p>A warp is 32 threads. With 1024 elements and 32 threads, the warp needs 1024 / 32 = 32 iterations. How we split the work decides the speed:</p>
 <ul>
 <li><strong>Good:</strong> in each iteration, the 32 threads read 32 neighbouring floats. That is 32 × 4 B = 128 B, which is just <strong>4 sectors</strong>, all fully used.</li>
@@ -236,8 +262,8 @@ ul.task-list li input[type="checkbox"] {
 </figure>
 </div>
 </section>
-<section id="who-does-the-merging" class="level3">
-<h3 class="anchored" data-anchor-id="who-does-the-merging">Who does the merging?</h3>
+<section id="how-requests-are-coalesced" class="level4">
+<h4 class="anchored" data-anchor-id="how-requests-are-coalesced">How requests are coalesced</h4>
 <p>All 32 threads of a warp reach a load step together, so the warp issues <strong>one load instruction carrying 32 addresses</strong>. Inside the SM (split into four sub-cores) sits the <em>coalescer</em>, a piece of special hardware that combines these addresses. It works out the <strong>smallest number of 32-byte sectors</strong> it has to load.</p>
 <ul>
 <li><strong>Best case:</strong> 4 sectors.</li>
@@ -263,9 +289,11 @@ ul.task-list li input[type="checkbox"] {
 <p>Reading neighbouring data is common. But in some cases the memory accesses are naturally far apart. Matrix transpose is the classic example.</p>
 </section>
 </section>
-<section id="s4" class="level2">
-<h2 class="anchored" data-anchor-id="s4">4. Case study: matrix transpose</h2>
+<section id="case-study-optimizing-matrix-transpose" class="level3">
+<h3 class="anchored" data-anchor-id="case-study-optimizing-matrix-transpose">3.3 Case Study: Optimizing Matrix Transpose</h3>
 <p>In some cases there is no way around a transpose: the data has to be flipped. That is why transpose matters, and why it is worth making fast.</p>
+<section id="naive-transpose" class="level4">
+<h4 class="anchored" data-anchor-id="naive-transpose">Naive transpose</h4>
 <p>Input: a 1024 × 1024 matrix split into 32 × 32 blocks. One block has 32 × 32 threads, which is 32 warps; each row of the block is one warp. The matrix is stored in <strong>row-major order</strong>.</p>
 <ul>
 <li><strong>Reads are coalesced naturally.</strong> A warp reads one row, and a row is 32 neighbouring floats.</li>
@@ -278,8 +306,78 @@ ul.task-list li input[type="checkbox"] {
 </figure>
 </div>
 <p>We could flip it: read <code>A</code> column by column (that is, read Aᵀ) and write <code>B</code> in row-major order. Then the reads are not coalesced and the writes are. That isn’t enough either; it just moves the problem from writes to reads.</p>
+</section>
+<section id="s5" class="level4">
+<h4 class="anchored" data-anchor-id="s5">Shared memory as a staging area</h4>
+<p>Shared memory is on-chip SRAM: costly, but very fast to access. It has two uses:</p>
+<ol type="1">
+<li><strong>Data reuse.</strong> When threads in a warp work on the same values, load them once, store them in shared memory, and let the threads cooperate.</li>
+<li><strong>Reordering memory accesses.</strong> Use shared memory as a <strong>staging area</strong>. Accesses that are not contiguous cause no trouble here, because cache lines and sectors don’t work against us on-chip.</li>
+</ol>
+<section id="transpose-through-a-shared-tile" class="level5">
+<h5 class="anchored" data-anchor-id="transpose-through-a-shared-tile">Transpose through a shared tile</h5>
+<p>Read 32 values of a row (coalesced) and place them as a row of the tile. Once every row is filled, pick one <em>column</em> of the tile and write it out as a <em>row</em> of the output (coalesced again).</p>
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="figures/kernel-optimization/07-5-shared-memory-as-a-staging-area.svg" class="img-fluid figure-img"></p>
+<figcaption><strong>Figure</strong>: Both trips to global memory are coalesced. The awkward column access only happens inside fast shared memory.</figcaption>
+</figure>
+</div>
+<div class="callout callout-style-simple callout-none no-icon">
+<div class="callout-body d-flex">
+<div class="callout-icon-container">
+<i class="callout-icon no-icon"></i>
+</div>
+<div class="callout-body-container">
+<p><strong>Do we wait for all rows to be filled?</strong></p>
+<p>Yes. A column needs a value from every row, so all threads must finish loading before anyone reads a column. In CUDA this is a <code>__syncthreads()</code> barrier between the load and the write.</p>
+</div>
+</div>
+</div>
+<p>Result: <strong>108 → 299.74 GB/s</strong>. Better, but still short of 510.</p>
+<!-- Preserved for later technical revision.
+#### How big is shared memory?
+
+A cache line is 128 bytes, and 1 KiB = 2^10^ bytes. So 256 KiB of shared memory holds 256 × 1024 / 128 = **2048 cache lines**.
+-->
+</section>
+</section>
+</section>
+<section id="bank-conflicts" class="level3">
+<h3 class="anchored" data-anchor-id="bank-conflicts">3.4 Bank conflicts</h3>
+<p>Shared memory is split into <strong>32 banks</strong> (bank 0 to bank 31), each <strong>4 bytes</strong> wide. Neighbouring 4-byte words go to neighbouring banks, and after bank 31 it wraps back to bank 0.</p>
+<ul>
+<li>If threads in a warp hit <strong>different banks</strong>, the access takes just <strong>one round</strong>.</li>
+<li>If two addresses fall in the <strong>same bank</strong>, the accesses are <strong>serialized</strong>: two rounds.</li>
+<li>If all 32 requests hit the same bank, we get a <strong>32-way bank conflict</strong>. In general, an <em>N-way</em> conflict means N threads are fighting over one bank.</li>
+</ul>
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="figures/kernel-optimization/08-6-bank-conflicts.svg" class="img-fluid figure-img"></p>
+<figcaption><strong>Figure</strong>: How words map to banks. Writing a row of the tile touches 32 different banks (no conflict). Reading a column touches one bank 32 times.</figcaption>
+</figure>
+</div>
+<p>In our transpose, writing rows into shared memory is fine: no bank conflict. But reading a column means reading words 0, 32, 64, … These are 32 words apart, so they sit in different rows of the <strong>same bank</strong>. All 32 threads contend for the same bank: a 32-way conflict.</p>
+<section id="s7" class="level4">
+<h4 class="anchored" data-anchor-id="s7">Padding the shared-memory tile</h4>
+<p>Make the tile <strong>33 wide</strong> instead of 32 (the notes write it as 33 × 33). The spare column is never used. Its only job is to shift each row by one bank, so the cells of a column now land in different banks.</p>
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="figures/kernel-optimization/09-7-the-fix-pad-the-tile.svg" class="img-fluid figure-img"></p>
+<figcaption><strong>Figure</strong>: Bank of each tile cell. One extra column turns a 32-way conflict into none.</figcaption>
+</figure>
+</div>
+<p>Result: <strong>300 → 510 GB/s</strong>.</p>
+</section>
+<section id="performance-summary" class="level4">
+<h4 class="anchored" data-anchor-id="performance-summary">Performance summary</h4>
 <p><strong>Table</strong>: Bandwidth numbers recorded in class.</p>
 <table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 19%">
+<col style="width: 47%">
+</colgroup>
 <thead>
 <tr class="header">
 <th>Kernel</th>
@@ -301,7 +399,7 @@ ul.task-list li input[type="checkbox"] {
 <tr class="odd">
 <td>Optimized transpose</td>
 <td>≈ 510 GB/s</td>
-<td>sections 5–7</td>
+<td>shared-memory staging and padding</td>
 </tr>
 <tr class="even">
 <td>Shared-memory copy</td>
@@ -311,121 +409,52 @@ ul.task-list li input[type="checkbox"] {
 </tbody>
 </table>
 <p>There is a big gap between naive and optimized. With the right tricks, transpose gets very close to a plain copy.</p>
-</section>
-<section id="s5" class="level2">
-<h2 class="anchored" data-anchor-id="s5">5. Shared memory as a staging area</h2>
-<p>Shared memory is on-chip SRAM: costly, but very fast to access. It has two uses:</p>
-<ol type="1">
-<li><strong>Data reuse.</strong> When threads in a warp work on the same values, load them once, store them in shared memory, and let the threads cooperate.</li>
-<li><strong>Reordering memory accesses.</strong> Use shared memory as a <strong>staging area</strong>. Accesses that are not contiguous cause no trouble here, because cache lines and sectors don’t work against us on-chip.</li>
-</ol>
-<section id="transpose-through-a-shared-tile" class="level3">
-<h3 class="anchored" data-anchor-id="transpose-through-a-shared-tile">Transpose through a shared tile</h3>
-<p>Read 32 values of a row (coalesced) and place them as a row of the tile. Once every row is filled, pick one <em>column</em> of the tile and write it out as a <em>row</em> of the output (coalesced again).</p>
 <div class="quarto-figure quarto-figure-center">
 <figure class="figure">
-<p><img src="figures/kernel-optimization/07-5-shared-memory-as-a-staging-area.svg" class="img-fluid figure-img"></p>
-<figcaption><strong>Figure</strong>: Both trips to global memory are coalesced. The awkward column access only happens inside fast shared memory.</figcaption>
+<p><img src="figures/kernel-optimization/14-12-summary.svg" class="img-fluid figure-img"></p>
+<figcaption><strong>Figure</strong>: Transpose bandwidth after each fix, against the shared-memory copy line.</figcaption>
 </figure>
 </div>
-<div class="callout callout-style-simple callout-none no-icon">
-<div class="callout-body d-flex">
-<div class="callout-icon-container">
-<i class="callout-icon no-icon"></i>
-</div>
-<div class="callout-body-container">
-<p><strong>Do we wait for all rows to be filled?</strong></p>
-<p>Yes. A column needs a value from every row, so all threads must finish loading before anyone reads a column. In CUDA this is a <code>__syncthreads()</code> barrier between the load and the write.</p>
-</div>
-</div>
-</div>
-<p>Result: <strong>108 → 299.74 GB/s</strong>. Better, but still short of 510.</p>
-</section>
-<section id="how-big-is-shared-memory" class="level3">
-<h3 class="anchored" data-anchor-id="how-big-is-shared-memory">How big is shared memory?</h3>
-<p>A cache line is 128 bytes, and 1 KiB = 2<sup>10</sup> bytes. So 256 KiB of shared memory holds 256 × 1024 / 128 = <strong>2048 cache lines</strong>.</p>
 </section>
 </section>
-<section id="s6" class="level2">
-<h2 class="anchored" data-anchor-id="s6">6. Bank conflicts</h2>
-<p>Shared memory is split into <strong>32 banks</strong> (bank 0 to bank 31), each <strong>4 bytes</strong> wide. Neighbouring 4-byte words go to neighbouring banks, and after bank 31 it wraps back to bank 0.</p>
-<ul>
-<li>If threads in a warp hit <strong>different banks</strong>, the access takes just <strong>one round</strong>.</li>
-<li>If two addresses fall in the <strong>same bank</strong>, the accesses are <strong>serialized</strong>: two rounds.</li>
-<li>If all 32 requests hit the same bank, we get a <strong>32-way bank conflict</strong>. In general, an <em>N-way</em> conflict means N threads are fighting over one bank.</li>
-</ul>
-<div class="quarto-figure quarto-figure-center">
-<figure class="figure">
-<p><img src="figures/kernel-optimization/08-6-bank-conflicts.svg" class="img-fluid figure-img"></p>
-<figcaption><strong>Figure</strong>: How words map to banks. Writing a row of the tile touches 32 different banks (no conflict). Reading a column touches one bank 32 times.</figcaption>
-</figure>
-</div>
-<p>In our transpose, writing rows into shared memory is fine: no bank conflict. But reading a column means reading words 0, 32, 64, … These are 32 words apart, so they sit in different rows of the <strong>same bank</strong>. All 32 threads contend for the same bank: a 32-way conflict.</p>
-</section>
-<section id="s7" class="level2">
-<h2 class="anchored" data-anchor-id="s7">7. The fix: pad the tile</h2>
-<p>Make the tile <strong>33 wide</strong> instead of 32 (the notes write it as 33 × 33). The spare column is never used. Its only job is to shift each row by one bank, so the cells of a column now land in different banks.</p>
-<div class="quarto-figure quarto-figure-center">
-<figure class="figure">
-<p><img src="figures/kernel-optimization/09-7-the-fix-pad-the-tile.svg" class="img-fluid figure-img"></p>
-<figcaption><strong>Figure</strong>: Bank of each tile cell. One extra column turns a 32-way conflict into none.</figcaption>
-</figure>
-</div>
-<p>Result: <strong>300 → 510 GB/s</strong>.</p>
-</section>
-<section id="s8" class="level2">
-<h2 class="anchored" data-anchor-id="s8">8. Data reuse: tiled matrix multiply</h2>
-<p>Matrix multiply <code>C = A × B</code> reads the same data many times. Every output in one row of C needs the same row of A. If each thread fetches that row from DRAM on its own, we reload the same row of A over and over. That is bad.</p>
-<p>The fix is a <strong>tiled matmul</strong>. Split C into tiles and give each tile to one thread block. A tile of C needs a strip of rows from A and a strip of columns from B. The block loads these strips piece by piece into shared memory, and every thread in the block reuses each piece.</p>
-<div class="quarto-figure quarto-figure-center">
-<figure class="figure">
-<p><img src="figures/kernel-optimization/10-8-data-reuse-tiled-matrix-multiply.svg" class="img-fluid figure-img"></p>
-<figcaption><strong>Figure</strong>: Tiled matmul. Each piece of A and B comes from DRAM once per block, not once per thread.</figcaption>
-</figure>
-</div>
-<p>Shared memory is on-chip SRAM, so the sector rules from section 3 don’t apply there. Threads can read it in a far more random order, as long as they avoid bank conflicts (section 6).</p>
-</section>
-<section id="s9" class="level2">
-<h2 class="anchored" data-anchor-id="s9">9. Hiding DRAM latency</h2>
-<p>An SM sends memory requests over time. If each request waits for the one before it, the memory system sits idle most of the time. We want <strong>many requests in flight together</strong>, so that the bandwidth is saturated. For that, the requests must be <strong>independent</strong>: no request may need the result of another.</p>
-<section id="loop-unrolling" class="level3">
-<h3 class="anchored" data-anchor-id="loop-unrolling">Loop unrolling</h3>
-<p>Take a simple loop:</p>
+<section id="hiding-memory-latency" class="level3">
+<h3 class="anchored" data-anchor-id="hiding-memory-latency">3.5 Hiding Memory Latency</h3>
+<p>The GPU principle of dealing with the long global memory access latencies is to hide it under heavy parallelism. There are two forms of parallelism: instruction level parallelism (ILP) and thread-level parallelism.</p>
+<section id="instruction-level-parallelism" class="level4">
+<h4 class="anchored" data-anchor-id="instruction-level-parallelism">Instruction-level Parallelism</h4>
+<p>Our program could exhibit a pattern where from the perspective of a single thread, it’s possible to do several independent memory requests - that is, no request may need the result of another. In such cases, the hardware can schedule multiple loads early.</p>
+<p>Consider a thread does the following loop:</p>
 <pre><code>for (i = 0; i &lt; N; i++) {
-    c[i] = a[i] + b[i];
+        c[i] = a[i] + b[i];
 }</code></pre>
-<p>The compiler, or we by hand, can unroll it so that each pass handles four elements:</p>
+<p>The iterations are independent: computing one output element does not require the result of an earlier iteration. The loop can be unrolled as:</p>
 <pre><code>for (i = 0; i &lt; N; i += 4) {      // assume N is a multiple of 4
     c[i]   = a[i]   + b[i];
     c[i+1] = a[i+1] + b[i+1];
     c[i+2] = a[i+2] + b[i+2];
     c[i+3] = a[i+3] + b[i+3];
 }</code></pre>
-<p>Now each pass asks for the data of all four elements up front. The four loads don’t depend on each other, so the hardware can send these neighbouring requests together instead of waiting on each one.</p>
+<p>Unrolling gives the compiler an opportunity to issue loads for later elements while earlier loads are still in flight. As the following figure show, such overlap can hide some memory latency. <a href="#fn4" class="footnote-ref" id="fnref4" role="doc-noteref"><sup>4</sup></a></p>
 <div class="quarto-figure quarto-figure-center">
 <figure class="figure">
 <p><img src="figures/kernel-optimization/11-9-hiding-dram-latency.svg" class="img-fluid figure-img"></p>
-<figcaption><strong>Figure</strong>: Same four loads. Sent one after another, we wait four times; sent together, we wait about once.</figcaption>
+<figcaption><strong>Figure</strong>: Independent loads can overlap in time. Dependent loads may arise in some situations and they cannot be overlapped.</figcaption>
 </figure>
 </div>
 </section>
 </section>
-<section id="s10" class="level2">
-<h2 class="anchored" data-anchor-id="s10">10. Occupancy</h2>
-<p>A second way to hide latency is to keep many threads on each SM. While some warps wait for DRAM, others can run.</p>
-<div class="callout callout-style-simple callout-none no-icon">
-<div class="callout-body d-flex">
-<div class="callout-icon-container">
-<i class="callout-icon no-icon"></i>
-</div>
-<div class="callout-body-container">
-<p><strong>Definition</strong></p>
-<p><strong>Occupancy</strong> = number of threads running on an SM ÷ maximum number of threads an SM supports.</p>
-</div>
-</div>
-</div>
-<section id="what-one-sm-has-a100" class="level3">
-<h3 class="anchored" data-anchor-id="what-one-sm-has-a100">What one SM has (A100)</h3>
+<section id="understanding-occupancy" class="level3">
+<h3 class="anchored" data-anchor-id="understanding-occupancy">3.6 Understanding Occupancy</h3>
+<p>Now considering thread parallelism, it is desirable to assign many warps to an SM for two reasons:</p>
+<ol type="1">
+<li>to hide pipeline latency in compute cores</li>
+<li>to hide long global memory access latency by having lots of parallel memory requests in-flight.</li>
+</ol>
+<p>An SM has resources such as registers, shared memory, thread block slots, and thread slots. Any one of these resources can become a limiting factor preventing SM from accommodating the maximum number of warps that it can support. Occupancy is a measure of thread parallelism in our CUDA kernel. Formally, it is defined as:</p>
+<p><span class="math inline">\(\text{Occupancy} = \text{number of resident warps on an SM} / \text{maximum number of warps supported}\)</span></p>
+<section id="sm-resources-on-an-a10-gpu" class="level5">
+<h5 class="anchored" data-anchor-id="sm-resources-on-an-a10-gpu">SM Resources on an A10 GPU</h5>
+<p>A single block can hold at most 1,024 threads. In addition, an A10 GPU has the following resource limits per SM:</p>
 <table class="caption-top table">
 <thead>
 <tr class="header">
@@ -436,11 +465,11 @@ ul.task-list li input[type="checkbox"] {
 <tbody>
 <tr class="odd">
 <td>Thread slots</td>
-<td>2,048 threads (64 warps)</td>
+<td>1,536 threads (48 warps)</td>
 </tr>
 <tr class="even">
 <td>Thread-block slots</td>
-<td>32 blocks</td>
+<td>16 blocks</td>
 </tr>
 <tr class="odd">
 <td>Registers</td>
@@ -448,57 +477,62 @@ ul.task-list li input[type="checkbox"] {
 </tr>
 <tr class="even">
 <td>Shared memory</td>
-<td>192 KB</td>
+<td>up to 100 KB</td>
 </tr>
 </tbody>
 </table>
-<p>A single block can hold at most 1,024 threads.</p>
+<p>Let us now see how these resources limits determine theoretical occupancy limit. For this, we assume that the grid has enough number of blocks to fill the GPU. When we isolate one resource, we can assume that the other resources are not limiting.</p>
 </section>
-<section id="example-blocks-that-are-too-small" class="level3">
-<h3 class="anchored" data-anchor-id="example-blocks-that-are-too-small">Example: blocks that are too small</h3>
-<p>Say each block has 32 threads. The SM has only 32 block slots, so at most 32 × 32 = 1,024 threads run at once. Occupancy = 1,024 / 2,048 = <strong>50%</strong>: half the thread slots sit empty. Blocks of 64 threads would fill all 2,048.</p>
-<div class="quarto-figure quarto-figure-center">
-<figure class="figure">
-<p><img src="figures/kernel-optimization/12-10-occupancy.svg" class="img-fluid figure-img"></p>
-<figcaption><strong>Figure</strong>: Block-slot limit. With tiny blocks, we run out of block slots before we run out of thread slots.</figcaption>
-</figure>
-</div>
+<section id="block-size" class="level5">
+<h5 class="anchored" data-anchor-id="block-size">Block Size</h5>
+<p>Say we use the maximum number of thread-block slots - 16. With varying number of threads per block, we have varying occupancy:</p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th>#threads/block</th>
+<th>#warps per SM</th>
+<th>Occupancy</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>32</td>
+<td>16</td>
+<td>33%</td>
+</tr>
+<tr class="even">
+<td>64</td>
+<td>32</td>
+<td>67%</td>
+</tr>
+<tr class="odd">
+<td>96</td>
+<td>48</td>
+<td>100%</td>
+</tr>
+</tbody>
+</table>
 </section>
-<section id="shared-memory-per-thread" class="level3">
-<h3 class="anchored" data-anchor-id="shared-memory-per-thread">Shared memory per thread</h3>
-<p>To run all 2,048 threads, each thread can use at most 192 KB / 2,048 = 192 × 1024 / 2048 = <strong>96 bytes</strong> of shared memory.</p>
-<p>Tiled matmul with 16 × 16 tiles: a block of 16 × 16 threads keeps three 16 × 16 tiles of floats (from A, B and C). That is 16 × 16 × 4 B × 3 / (16 × 16 threads) = <strong>12 bytes per thread</strong>. This is well under 96, so shared memory doesn’t limit us.</p>
-<p>Rectangular tiles change this. A tile 16 wide but very long needs far more shared memory per thread, and then shared memory can cap occupancy.</p>
+<section id="shared-memory" class="level5">
+<h5 class="anchored" data-anchor-id="shared-memory">Shared Memory</h5>
+<p>Say we implement tiled matrix multiplication with <span class="math inline">\(16 \times 16\)</span> FP32 tiles and blocks with <span class="math inline">\(16 \times 16\)</span> threads. One block keeps two input tiles floats (from A and B). Hence, one block needs only 2 x 16 x 16 x 4 = 2 kB. We are able to accommodate 48 warps, giving 100% occupancy.</p>
+<p>If instead a kernel used 40 kB of shared memory per thread block and with same block size, we would be able to accommodate only 2 blocks. In this case our occupancy would be 16 warps/48 warps = 33%.</p>
 </section>
-<section id="registers-per-thread" class="level3">
-<h3 class="anchored" data-anchor-id="registers-per-thread">Registers per thread</h3>
-<p>65,536 / 2,048 = <strong>32 registers per thread</strong> at full occupancy. A kernel that uses many local variables needs more registers, so registers can become the limit.</p>
-<div class="callout callout-style-simple callout-none no-icon">
-<div class="callout-body d-flex">
-<div class="callout-icon-container">
-<i class="callout-icon no-icon"></i>
-</div>
-<div class="callout-body-container">
-<p><strong>What stops us reaching 2,048 threads?</strong></p>
-<ol type="1">
-<li>Thread-block slots</li>
-<li>Shared memory</li>
-<li>Registers</li>
-</ol>
-</div>
-</div>
-</div>
+<section id="registers" class="level5">
+<h5 class="anchored" data-anchor-id="registers">Registers</h5>
+<p>We keep 256 threads per block. Say our kernel uses 64 registers per thread as per compiler’s report. Each block would then need ~16k registers. We will be able to accommodate only 4 blocks due to the ~65k number of registers per SM. This gives an occupancy of <span class="math inline">\(32/48 = 67%\)</span>. <a href="#fn5" class="footnote-ref" id="fnref5" role="doc-noteref"><sup>5</sup></a></p>
 </section>
-<section id="occupancy-tuning" class="level3">
-<h3 class="anchored" data-anchor-id="occupancy-tuning">Occupancy tuning</h3>
-<p>We can’t tell a kernel’s occupancy just by reading the code, because we don’t know how many registers it will use. A <strong>profiler</strong> tells us. We then change the kernel (block size, tile size, local variables) and measure again, trying to maximize occupancy. This loop is called <strong>occupancy tuning</strong>. Keep the threads per block a power of 2.</p>
+<section id="occupancy-tuning" class="level5">
+<h5 class="anchored" data-anchor-id="occupancy-tuning">Occupancy Tuning</h5>
+<p>Limited occupancy can be a bottleneck for some kernels - particularly those where warps stall during arithmetic or memory access latencies. In such cases, increasing occupancy may be worthwhile. Occupancy tuning refers to the process of adjusting resource usage of kernels such that the maximum limit of any resource does not prevent us from accommodating the maximum number of warps per SM. <a href="#fn6" class="footnote-ref" id="fnref6" role="doc-noteref"><sup>6</sup></a></p>
 </section>
 </section>
-<section id="s11" class="level2">
-<h2 class="anchored" data-anchor-id="s11">11. Quantization: tiles that don’t fit</h2>
-<p>Take matmul <code>A × B = C</code>, where A is [M, N], B is [N, K] and C is [M, K]. We split C into tiles (for example 16 × 16 or 128 × 128), and each tile is one thread block.</p>
-<section id="tile-quantization" class="level3">
-<h3 class="anchored" data-anchor-id="tile-quantization">Tile quantization</h3>
+<section id="tile-and-wave-quantization" class="level3">
+<h3 class="anchored" data-anchor-id="tile-and-wave-quantization">3.5 Tile and Wave Quantization</h3>
+<p>All thread blocks have the same number of threads. Due to their homogeneous shapes, two effects can result that decrease execution efficiency - tile and wave quantizations.</p>
+<p>To explain them, let’s consider <span class="math inline">\(A \times B = C\)</span>, where A is [M, N], B is [N, K] and C is [M, K]. We split C into tiles (for example 16 × 16 or 128 × 128), and each tile is one thread block.</p>
+<section id="tile-quantization" class="level4">
+<h4 class="anchored" data-anchor-id="tile-quantization">Tile quantization</h4>
 <p>Let M = 256 and use 128 × 128 tiles. With K = 256, C splits into 2 × 2 = 4 full tiles. With K = 260 instead of 256, we need a third column of tiles: <strong>2 more tiles</strong>, each holding just 4 useful columns out of 128. We still launch full blocks for them, so most of their work is wasted. This waste is <strong>tile quantization</strong>.</p>
 <div class="quarto-figure quarto-figure-center">
 <figure class="figure">
@@ -506,44 +540,28 @@ ul.task-list li input[type="checkbox"] {
 <figcaption><strong>Figure</strong>: Output C with 128 × 128 tiles. Four extra columns cost two whole extra blocks.</figcaption>
 </figure>
 </div>
-<p>The fix: choose matrix sizes that the tile size divides evenly, preferably multiples of a large power of 2. Then choose the tile size to match.</p>
-</section>
-<section id="wave-quantization" class="level3">
-<h3 class="anchored" data-anchor-id="wave-quantization">Wave quantization</h3>
-<p>Each tile is one block, and the GPU can only keep so many blocks active at one time. So blocks run in waves. If the last wave holds only a few blocks, most SMs sit idle while it finishes.</p>
-</section>
-</section>
-<section id="s12" class="level2">
-<h2 class="anchored" data-anchor-id="s12">12. Summary</h2>
+<p>To avoid tile quantization, we choose matrix sizes such that they divide by some power of 2. As an example, consider the following forward pass on a fully-connected layer with 1024 inputs and 4096 outputs:</p>
 <div class="quarto-figure quarto-figure-center">
 <figure class="figure">
-<p><img src="figures/kernel-optimization/14-12-summary.svg" class="img-fluid figure-img"></p>
-<figcaption><strong>Figure</strong>: Transpose bandwidth after each fix, against the shared-memory copy line.</figcaption>
+<p><img src="figures/tile_quant_example.png" class="img-fluid figure-img" style="width:60.0%"></p>
+<figcaption><strong>Figure</strong>: Fully-connected layer</figcaption>
 </figure>
 </div>
-<div class="callout callout-style-simple callout-none no-icon">
-<div class="callout-body d-flex">
-<div class="callout-icon-container">
-<i class="callout-icon no-icon"></i>
+<p>The output matrix is of shape <span class="math inline">\(4096 \times \text{batch size}\)</span>. If we are using tiles of size <span class="math inline">\(256 \times 128\)</span>, the output is tiled into <span class="math inline">\(4096/256 = 16\)</span> rows and <span class="math inline">\(\text{batch size}/128\)</span> columns. If we take batch size as multiples of 128, we can avoid tile quantization.</p>
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="figures/tile_quant.JPG" class="img-fluid figure-img"></p>
+<figcaption><strong>Figure</strong>: Input shapes: [M, N] and [N, K]. Output shape [M, K]. Tile size [256, 128]. Note how N going from 256 to 264 made the number of tiles increase by 50%, with proportionate increase in execution time. Source: Matrix Multiplication Background, User’s Guide | NVIDIA Docs.</figcaption>
+</figure>
 </div>
-<div class="callout-body-container">
-<p><strong>Key ideas</strong></p>
-<ul>
-<li>Memory-bound kernels are slow because of <em>how</em> they touch memory, not how much maths they do.</li>
-<li>Memory hands out 32-byte sectors (8 floats). When a warp’s 32 threads read 32 neighbouring floats, 4 sectors serve them all: the best case.</li>
-<li>Coalescing happens per warp, for both reads and writes. The coalescer merges a warp’s addresses into as few sectors as it can.</li>
-<li>When a pattern can’t be coalesced (transpose), stage the data in shared memory and do the reshuffle on-chip.</li>
-<li>Shared memory has 32 banks of 4 bytes. Threads hitting the same bank wait in line.</li>
-<li>Pad the tile by one column (32 → 33) to spread a column across all 32 banks.</li>
-<li>Caches are small but fast; DRAM is big but slow. So make as few DRAM accesses as possible, and hide the latency of the rest.</li>
-<li>Tiled matmul: load each piece of A and B into shared memory once, and let every thread in the block reuse it.</li>
-<li>Unroll loops so each thread has several independent loads in flight.</li>
-<li>Occupancy = threads running ÷ max threads per SM. Block slots, shared memory and registers can each cap it. Use a profiler to tune it.</li>
-<li>Pick matrix sizes the tile size divides evenly, or the edge tiles waste whole blocks.</li>
-</ul>
-</div>
-</div>
-</div>
+</section>
+<section id="wave-quantization" class="level4">
+<h4 class="anchored" data-anchor-id="wave-quantization">Wave quantization</h4>
+<p>The second quantization effect occurs when the number of thread blocks is quantized to the number of SMs. By <em>wave</em> we mean the number of blocks the GPU can accommodate at once for a particular kernel. So for instance, if each SM can accommodate 2 blocks, one wave comprises 144 blocks for our A10 (72 SMs). <a href="#fn7" class="footnote-ref" id="fnref7" role="doc-noteref"><sup>7</sup></a></p>
+<p>Consider matmul on A10 with M = 1536 and N = 4096. Say the output tile size is [256, 128]. Assuming only one block fits on each SM, a full wave contains 72 blocks.</p>
+<p>When K = 1536, the output has 1536/256 = 6 tile rows and 1536/128 = 12 tile columns. The 72 blocks fill exactly one wave. Making K = 1544 gives 6 tile rows and 13 tile columns. The resulting 6 × 13 = 78 blocks require two waves. During the tail wave, only 6 of the 72 SMs have work. If the tail blocks take about as long as the first wave blocks, the kernel ends up taking roughly twice as long for almost the same amount of output.</p>
+</section>
+</section>
 </section>
 
 
@@ -551,6 +569,12 @@ ul.task-list li input[type="checkbox"] {
 
 <ol>
 <li id="fn1"><p>Bandwidth numbers from GA102 whitepaper. Latency values come from benchmark estimates in our GPU Architecture notes. We converted latency values from nanoseconds unit to clock cycles using 1695 MHz as the clock frequency.<a href="#fnref1" class="footnote-back" role="doc-backlink">↩︎</a></p></li>
+<li id="fn2"><p>There are two mechanisms that automatically reduce the traffic in such cases. First, L1/L2 cache hits may serve repeated requests. However, L1/L2 caches are small and mostly cannot be explicitly managed by the programmer. Second, as we will see in a bit, coalescing simultaneous requests coming from threads in the same warp can avoid redundant accesses. However, this coalescing cannot happen across threads in different warps<a href="#fnref2" class="footnote-back" role="doc-backlink">↩︎</a></p></li>
+<li id="fn3"><p>We will see shortly that if a block uses substantial shared memory tile size, it may reduce the number of blocks that can be concurrently executing on an SM.<a href="#fnref3" class="footnote-back" role="doc-backlink">↩︎</a></p></li>
+<li id="fn4"><p>Keeping more values live can also increase register usage; this can limit occupancy as we discuss below.<a href="#fnref4" class="footnote-back" role="doc-backlink">↩︎</a></p></li>
+<li id="fn5"><p>The runtime may fit more blocks on each SM by offloading a fraction of register values to DRAM. However, this incurs additional cost and makes the kernel slower.<a href="#fnref5" class="footnote-back" role="doc-backlink">↩︎</a></p></li>
+<li id="fn6"><p>This is a bit like a multi-dimensional Tetris.<a href="#fnref6" class="footnote-back" role="doc-backlink">↩︎</a></p></li>
+<li id="fn7"><p>SMs do not wait for an entire wave to finish. As soon as resources free up, an SM admits a waiting block.<a href="#fnref7" class="footnote-back" role="doc-backlink">↩︎</a></p></li>
 </ol>
 </section></div></main>
 <!-- /main column -->

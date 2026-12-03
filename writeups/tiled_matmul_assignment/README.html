@@ -90,6 +90,7 @@ ul.task-list li input[type="checkbox"] {
 
 <section id="description" class="level3">
 <h3 class="anchored" data-anchor-id="description">Description</h3>
+<p><a href="../../slides/wmma_assignment.tar.gz">Code</a></p>
 <p>This assignment involves implementing and comparing two GPU kernels to perform tiled matrix multiplication C = A * B. Each tile is computed by one warp (group of 32 threads). In one implementation, the input is read directly from global memory. In the second version, input tiles are staged in <a href="../../glossary.html#shared-memory">shared memory</a> for reuse across warps in a block.</p>
 <p>The given codebase provides the scaffolding and utilities to launch the kernels and check their correctness with respect to cuBLAS’s output. We assume that input matrices A[M, K] and B[K, N] and output C[M, N] are stored in row-major order as <a href="../../glossary.html#fp32">FP32</a> values. Each warp performs this multiplication: A_tile[16, 8] * B_tile[8, 16] -&gt; C_tile[16, 16] at each <a href="../../glossary.html#reduction">reduction</a> step (and then we accumulate the partial results). The provided warp <a href="../../glossary.html#mma">MMA</a> (WMMA) helpers use <a href="../../glossary.html#tf32">TF32</a> inputs with FP32 accumulation. The input matrices are of dimensions [4096, 4096].</p>
 <p>This assignment requires an NVIDIA GPU with <a href="../../glossary.html#compute-capability">compute capability</a> 8.0 or higher (Ampere architecture or later) and CUDA Toolkit with cuBLAS.</p>

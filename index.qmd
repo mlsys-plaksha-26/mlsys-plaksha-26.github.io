@@ -50,12 +50,10 @@ This course focuses on inference for transformer-based LLMs on NVIDIA GPUs.
 
 [Student Notes](slides/04-CUDAProgramming_Suraj.pdf)
 
-**Assignment 1: Tiled Matrix Multiplication in CUDA**
-
-[README.md](writeups/tiled_matmul_assignment/README.html) [Code](slides/wmma_assignment.tar.gz)
-
 [Glossary](glossary.html)
 
 **Topic 6: CUDA Kernel Optimization**
 
 [Notes](writeups/kernel_optimization/kernel_optimization.html)
+
+**[Assignment 1: Tiled Matrix Multiplication in CUDA](writeups/tiled_matmul_assignment/README.html)**
