@@ -22,7 +22,7 @@ This course focuses on inference for transformer-based LLMs on NVIDIA GPUs.
 
 *Programming Massively Parallel Processors: A Hands-on Approach* by Hwu, W.-m. W., Kirk, D. B., & El Hajj, I. 4th edition (2022)
 
-**Credits**: I would like to thank Nipun Kwatra (Microsoft Research India) and Eric Auld (Together.ai) who provided valuable feedback on the structure and design of the course. The student notes are by Suraj Dayma and Tisha Bhavsar at Plaksha.
+**Credits**: I would like to thank Nipun Kwatra (Microsoft Research India) and Eric Auld (Together.ai) who provided valuable feedback on the structure and design of the course.
 
 **Feedback**: If you notice any errors or have suggestions for improving the notes, please email me at [pankaj.pansari@plaksha.edu.in](mailto:pankaj.pansari@plaksha.edu.in).
 
@@ -44,16 +44,16 @@ This course focuses on inference for transformer-based LLMs on NVIDIA GPUs.
 
 **Topic 4: GPU Architecture**
 
-[Student Notes](slides/03-GPUArchitecture_Suraj.pdf) [Instructor Notes](writeups/architecture/architecture.html)
+[Slides](slides/topic3_gpu_architecture.pdf) [Instructor Notes](writeups/architecture/architecture.html)
 
 **Topic 5: CUDA Programming Model**
 
-[Student Notes](slides/04-CUDAProgramming_Suraj.pdf)
-
-[Glossary](glossary.html)
+[Slides](slides/topic4_cuda_programming.pdf)
 
 **Topic 6: CUDA Kernel Optimization**
 
 [Notes](writeups/kernel_optimization/kernel_optimization.html)
 
 **[Assignment 1: Tiled Matrix Multiplication in CUDA](writeups/tiled_matmul_assignment/README.html)**
+
+[Glossary](glossary.html)
